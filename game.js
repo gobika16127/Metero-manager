@@ -49,6 +49,19 @@ const metroZones = [
   { x: 632, y: 504, w: 242, h: 158, label: "EAST TERMINAL", accent: palette.amber },
 ];
 
+const stations = [
+  { id: "north-west", name: "NORTH GATE", x: 329, y: 261, active: true },
+  { id: "central", name: "CENTRAL", x: 615, y: 261, active: true },
+  { id: "east", name: "EAST PARK", x: 907, y: 261, active: false },
+  { id: "west", name: "WEST HUB", x: 329, y: 479, active: false },
+  { id: "city-center", name: "CITY CENTER", x: 615, y: 479, active: true },
+  { id: "terminal", name: "EAST TERMINAL", x: 907, y: 479, active: false },
+];
+
+const stationInteraction = {
+  hoverId: null,
+};
+
 function resizeCanvas() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   const rect = canvas.getBoundingClientRect();
@@ -250,6 +263,70 @@ function drawMetroZones(time) {
   });
 }
 
+function drawStation(station, time) {
+  const size = 28;
+  const hover = stationInteraction.hoverId === station.id;
+  const accent = station.active ? palette.cyan : palette.amber;
+  const pulse = 0.65 + Math.sin(time * 3 + station.x * 0.02) * 0.18;
+
+  context.save();
+  context.globalAlpha = station.active ? pulse : 0.72;
+  context.strokeStyle = accent;
+  context.lineWidth = hover ? 3 : 2;
+  context.setLineDash(station.active ? [] : [5, 4]);
+  context.beginPath();
+  context.arc(station.x, station.y, size + (hover ? 6 : 2), 0, Math.PI * 2);
+  context.stroke();
+  context.setLineDash([]);
+  context.globalAlpha = 1;
+
+  context.fillStyle = "rgba(3, 8, 18, 0.92)";
+  context.strokeStyle = accent;
+  context.lineWidth = 2;
+  roundedRect(station.x - 22, station.y - 14, 44, 28, 7);
+  context.fill();
+  context.stroke();
+
+  context.fillStyle = accent;
+  context.beginPath();
+  context.moveTo(station.x - 13, station.y - 7);
+  context.lineTo(station.x - 13, station.y + 7);
+  context.lineTo(station.x - 7, station.y + 7);
+  context.lineTo(station.x - 7, station.y - 1);
+  context.lineTo(station.x - 2, station.y - 7);
+  context.lineTo(station.x + 2, station.y - 7);
+  context.lineTo(station.x + 7, station.y - 1);
+  context.lineTo(station.x + 7, station.y + 7);
+  context.lineTo(station.x + 13, station.y + 7);
+  context.lineTo(station.x + 13, station.y - 7);
+  context.closePath();
+  context.fill();
+
+  context.fillStyle = station.active ? palette.cyan : palette.amber;
+  context.beginPath();
+  context.arc(station.x + 18, station.y - 19, 5, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.background;
+  context.beginPath();
+  context.arc(station.x + 18, station.y - 19, 2, 0, Math.PI * 2);
+  context.fill();
+
+  context.textAlign = "center";
+  context.fillStyle = palette.text;
+  context.font = "700 10px system-ui";
+  context.fillText(station.name, station.x, station.y + 45);
+
+  context.fillStyle = station.active ? palette.cyan : palette.amber;
+  context.font = "600 9px system-ui";
+  context.fillText(station.active ? "ACTIVE" : "PLACE STATION", station.x, station.y + 58);
+  context.textAlign = "left";
+  context.restore();
+}
+
+function drawStations(time) {
+  stations.forEach((station) => drawStation(station, time));
+}
+
 function drawHeader() {
   context.fillStyle = "rgba(5, 9, 21, 0.88)";
   context.fillRect(0, 0, game.width, 62);
@@ -263,7 +340,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 2  /  CITY & CONSTRUCTION GRID", 214, 36);
+  context.fillText("PHASE 3  /  METRO STATION CREATION", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -294,9 +371,23 @@ function drawFooter() {
   context.fillStyle = palette.muted;
   context.fillText("PRIORITY ZONE", 300, 703);
 
+  context.fillStyle = palette.cyan;
+  context.beginPath();
+  context.arc(434, 701, 4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.muted;
+  context.fillText("ACTIVE STATION", 445, 703);
+
+  context.fillStyle = palette.amber;
+  context.beginPath();
+  context.arc(550, 701, 4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.muted;
+  context.fillText("INACTIVE / PLACE", 561, 703);
+
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Select a zone to begin metro planning", 1246, 703);
+  context.fillText("Click an inactive station point to place it", 1246, 703);
   context.textAlign = "left";
 }
 
@@ -311,9 +402,42 @@ function render() {
   drawRoadNetwork();
   cityBlocks.forEach(drawBuilding);
   drawMetroZones(game.time);
+  drawStations(game.time);
   drawHeader();
   drawFooter();
 }
+
+function canvasPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left) * (game.width / rect.width),
+    y: (event.clientY - rect.top) * (game.height / rect.height),
+  };
+}
+
+function stationAt(point) {
+  return stations.find((station) => (
+    Math.hypot(point.x - station.x, point.y - station.y) <= 38
+  ));
+}
+
+canvas.addEventListener("pointermove", (event) => {
+  const station = stationAt(canvasPoint(event));
+  stationInteraction.hoverId = station ? station.id : null;
+  canvas.style.cursor = station && !station.active ? "pointer" : "default";
+});
+
+canvas.addEventListener("pointerleave", () => {
+  stationInteraction.hoverId = null;
+  canvas.style.cursor = "default";
+});
+
+canvas.addEventListener("pointerdown", (event) => {
+  const station = stationAt(canvasPoint(event));
+  if (station && !station.active) {
+    station.active = true;
+  }
+});
 
 function gameLoop(timestamp) {
   const deltaTime = game.lastTime
