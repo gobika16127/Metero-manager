@@ -8,6 +8,7 @@ const game = {
   height: 720,
   lastTime: 0,
   time: 0,
+  levelDuration: 180,
 };
 
 const palette = {
@@ -919,6 +920,81 @@ function drawPerformanceStatus() {
   context.fillText(`-CONGESTION ${performance.congestionPenalty}`, 570, 656);
 }
 
+function formatGameTime(seconds) {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function levelProgress() {
+  const progressFromTime = Math.min(1, game.time / game.levelDuration);
+  const transportGoal = 20;
+  const progressFromPassengers = Math.min(1, passengerSystem.transported / transportGoal);
+  const progressFromNetwork = Math.min(1, tracks.length / 7);
+  return Math.max(0, Math.min(1,
+    progressFromTime * 0.35 +
+    progressFromPassengers * 0.45 +
+    progressFromNetwork * 0.20
+  ));
+}
+
+function drawHudOverview() {
+  const waitingCount = stations.reduce(
+    (total, station) => total + passengerSystem.waiting[station.id].length,
+    0
+  );
+  const aboardCount = passengerSystem.trains.reduce(
+    (total, train) => total + train.passengers.length,
+    0
+  );
+  const progress = levelProgress();
+  const remainingTime = Math.max(0, game.levelDuration - game.time);
+
+  context.fillStyle = "rgba(5, 9, 21, 0.90)";
+  roundedRect(34, 112, 302, 110, 8);
+  context.fill();
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText("MISSION HUD", 48, 132);
+
+  context.fillStyle = palette.text;
+  context.font = "700 15px system-ui";
+  context.fillText(formatGameTime(game.time), 48, 154);
+  context.fillStyle = palette.cyan;
+  context.fillText(String(performance.score), 134, 154);
+  context.fillStyle = palette.muted;
+  context.font = "600 9px system-ui";
+  context.fillText("TIME", 48, 168);
+  context.fillText("SCORE", 134, 168);
+
+  context.fillStyle = palette.text;
+  context.font = "700 10px system-ui";
+  context.fillText(`PAX ${waitingCount} WAIT / ${aboardCount} BOARD`, 48, 187);
+  context.fillStyle = peakCongestionColor();
+  context.fillText(`CONGESTION ${passengerSystem.congestionPeak}`, 184, 187);
+
+  context.fillStyle = "rgba(93, 226, 242, 0.16)";
+  roundedRect(48, 194, 274, 4, 2);
+  context.fill();
+  context.fillStyle = palette.cyan;
+  roundedRect(48, 194, 274 * progress, 4, 2);
+  context.fill();
+
+  context.fillStyle = palette.muted;
+  context.font = "600 9px system-ui";
+  context.fillText(`LEVEL ${Math.round(progress * 100)}%  /  ${formatGameTime(remainingTime)} REMAINING`, 48, 214);
+}
+
+function peakCongestionColor() {
+  const peak = passengerSystem.congestionPeak;
+  if (peak >= congestionLevels[3].threshold) return "#ff5268";
+  if (peak >= congestionLevels[2].threshold) return "#ff8f70";
+  if (peak >= congestionLevels[1].threshold) return palette.amber;
+  return palette.cyan;
+}
+
 function drawTrackStatus() {
   context.fillStyle = "rgba(5, 9, 21, 0.82)";
   roundedRect(34, 70, 470, 30, 8);
@@ -944,7 +1020,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 9  /  SCORE & PERFORMANCE", 214, 36);
+  context.fillText("PHASE 10  /  TIMER & HUD", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -1027,7 +1103,7 @@ function drawFooter() {
 
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Transport +10 / Congestion penalty", 1246, 703);
+  context.fillText("Timer / Score / PAX / Congestion / Resources / Progress", 1246, 703);
   context.textAlign = "left";
 }
 
@@ -1051,6 +1127,7 @@ function render() {
   drawTrackStatus();
   drawResourceStatus();
   drawPerformanceStatus();
+  drawHudOverview();
   drawHeader();
   drawFooter();
 }
