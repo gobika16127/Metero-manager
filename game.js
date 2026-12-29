@@ -88,6 +88,7 @@ const state = {
   bridgeOpen: true,
   bridgeClosedForMaintenance: false,
   maintenanceComplete: false,
+  transitionTimer: null,
 };
 
 function resizeCanvas() {
@@ -214,7 +215,7 @@ function finish(won, reason) {
   state.phase = won ? "won" : "lost";
   ui.result.hidden = false;
   const next = won && levelIndex === 0
-    ? '<button id="next-level">Next level</button>'
+    ? '<button id="next-level">Continue to Level 2</button>'
     : "";
   const replay = won && levelIndex === 1
     ? '<button id="play-again">Play again</button>'
@@ -223,13 +224,26 @@ function finish(won, reason) {
   ui.result.innerHTML =
     `<strong>${won ? "Network complete!" : "Service interrupted"}</strong><br>` +
     `${reason}<br>Score: ${state.served}<p>${next}${replay}${retry}</p>`;
+  if (won && levelIndex === 0) {
+    const transitionStatus = document.createElement("p");
+    transitionStatus.className = "transition-status";
+    transitionStatus.textContent = "Level 2 begins automatically...";
+    ui.result.appendChild(transitionStatus);
+  }
   document.querySelector("#next-level")?.addEventListener("click", () => {
+    if (state.transitionTimer) clearTimeout(state.transitionTimer);
     location.search = "?level=1";
   });
   document.querySelector("#play-again")?.addEventListener("click", () => {
     location.search = "";
   });
   document.querySelector("#retry")?.addEventListener("click", () => location.reload());
+
+  if (won && levelIndex === 0) {
+    state.transitionTimer = window.setTimeout(() => {
+      location.search = "?level=1";
+    }, 3200);
+  }
 }
 
 function simulate(delta) {
@@ -277,18 +291,21 @@ function simulate(delta) {
 
 function drawStation(station) {
   context.save();
+  context.shadowColor = station === state.selected ? "#4de4de" : "#000";
+  context.shadowBlur = station === state.selected ? 18 : 8;
   context.beginPath();
   context.arc(station.x, station.y, 25, 0, Math.PI * 2);
   context.fillStyle = station.waiting >= station.capacity
-    ? "#bc6655"
+    ? "#ff6b6b"
     : station === state.selected
-      ? "#c08b4b"
-      : "#f5f3e9";
+      ? "#4de4de"
+      : "#10212a";
   context.fill();
   context.lineWidth = station === state.hover ? 5 : 3;
-  context.strokeStyle = "#244638";
+  context.strokeStyle = station === state.hover ? "#ffbd59" : "#4de4de";
   context.stroke();
-  context.fillStyle = "#244638";
+  context.shadowBlur = 0;
+  context.fillStyle = "#dff7f5";
   context.font = "700 14px system-ui";
   context.textAlign = "center";
   context.fillText(station.name, station.x, station.y + 47);
@@ -305,14 +322,14 @@ function drawTrain(train) {
     train.link.b.y - train.link.a.y,
     train.link.b.x - train.link.a.x
   ) + (train.direction < 0 ? Math.PI : 0));
-  context.fillStyle = "#244638";
+  context.fillStyle = "#4de4de";
   context.fillRect(-15, -9, 30, 18);
-  context.fillStyle = "#c08b4b";
+  context.fillStyle = "#ffbd59";
   context.fillRect(-13, -7, 26, 14);
-  context.fillStyle = "#f5f3e9";
+  context.fillStyle = "#dff7f5";
   context.fillRect(-9, -4, 7, 6);
   context.fillRect(2, -4, 7, 6);
-  context.fillStyle = "#244638";
+  context.fillStyle = "#071419";
   context.font = "700 9px system-ui";
   context.textAlign = "center";
   context.fillText(`${train.passengers}/${train.capacity}`, 0, 19);
@@ -320,21 +337,36 @@ function drawTrain(train) {
 }
 
 function render() {
-  context.fillStyle = "#829b80";
+  context.fillStyle = "#0b1d24";
   context.fillRect(0, 0, WIDTH, HEIGHT);
-  context.fillStyle = "#ffffff18";
+  context.fillStyle = "#4de4de18";
   for (let x = 16; x < WIDTH; x += 32) {
     for (let y = 16; y < HEIGHT; y += 32) context.fillRect(x, y, 2, 2);
   }
 
+  context.strokeStyle = "#4de4de12";
+  context.lineWidth = 1;
+  for (let x = 0; x <= WIDTH; x += 48) {
+    context.beginPath();
+    context.moveTo(x, 0);
+    context.lineTo(x, HEIGHT);
+    context.stroke();
+  }
+  for (let y = 0; y <= HEIGHT; y += 48) {
+    context.beginPath();
+    context.moveTo(0, y);
+    context.lineTo(WIDTH, y);
+    context.stroke();
+  }
+
   if (level.river !== undefined) {
-    context.fillStyle = "#b4d1d8";
+    context.fillStyle = "#1f5361";
     context.fillRect(level.river - 18, 0, 36, HEIGHT);
-    context.fillStyle = state.bridgeOpen ? "#c08b4b" : "#bc6655";
+    context.fillStyle = state.bridgeOpen ? "#ffbd59" : "#ff6b6b";
     context.fillRect(level.river - 24, 258, 48, 44);
   }
 
-  context.strokeStyle = "#244638";
+  context.strokeStyle = "#4de4de";
   context.lineWidth = 9;
   context.lineCap = "round";
   links.forEach((link) => {
