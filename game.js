@@ -129,11 +129,13 @@ const advancedLevel = {
   number: 2,
   stationGoal: 2,
   trackGoal: 2,
-  passengerGoal: 12,
-  targetScore: 180,
-  congestionLimit: 10,
+  passengerGoal: 16,
+  targetScore: 240,
+  congestionLimit: 14,
   timeLimit: 240,
-  initialMessage: "Level 2: Expand the network, manage rush demand, and keep congestion below 10.",
+  stationCapacity: levelNumber === 2 ? 8 : 6,
+  trainCapacity: levelNumber === 2 ? 8 : 6,
+  initialMessage: "Level 2: Expand the network, balance 8-passenger station queues, and transport 16 passengers.",
 };
 
 const activeLevel = levelNumber === 2 ? advancedLevel : starterLevel;
@@ -235,7 +237,7 @@ const passengerSystem = {
       id: "line-1",
       stationId: "north-west",
       passengers: [],
-      capacity: 6,
+      capacity: levelNumber === 2 ? 8 : 6,
       route: [],
       routeIndex: 0,
       progress: 0,
@@ -255,6 +257,7 @@ const congestionLevels = [
   { name: "BUSY", threshold: 4, color: palette.amber },
   { name: "CROWDED", threshold: 8, color: "#ff8f70" },
   { name: "CONGESTED", threshold: 12, color: "#ff5268" },
+  { name: "CRITICAL", threshold: 14, color: "#ff294e" },
 ];
 
 function congestionLevel(stationId) {
@@ -384,6 +387,15 @@ function spawnPassenger() {
   if (availableStations.length < 2) return;
 
   const origin = availableStations[Math.floor(Math.random() * availableStations.length)];
+  if (levelNumber === 2) {
+    const demandPressure = environmentalSwitches.rushHour ? 1.5 : 1;
+    const stationCapacity = advancedLevel.stationCapacity;
+    const queue = passengerSystem.waiting[origin.id];
+    const stationLoad = queue.length + demandPressure;
+    if (stationLoad >= stationCapacity) {
+      passengerSystem.waiting[origin.id] = queue.slice(-stationCapacity + 1);
+    }
+  }
   const destinations = availableStations.filter((station) => station.id !== origin.id);
   const destination = destinations[Math.floor(Math.random() * destinations.length)];
   passengerSystem.waiting[origin.id].push({
@@ -416,6 +428,9 @@ function levelObjectiveProgress() {
       levelNumber === 2 ? tracks.length - advancedTracks.length : tracks.length
     ),
     transported: Math.min(activeLevel.passengerGoal, passengerSystem.transported),
+    congestionControlled: levelNumber === 2
+      ? Math.min(1, passengerSystem.transported >= 8 && passengerSystem.congestionPeak < 14 ? 1 : 0)
+      : 1,
   };
 }
 
@@ -437,11 +452,14 @@ function completeLevelIfNeeded() {
     objectives.placedStationCount >= activeLevel.stationGoal &&
     objectives.expansionTrackCount >= activeLevel.trackGoal &&
     objectives.transported >= activeLevel.passengerGoal &&
+    objectives.congestionControlled >= 1 &&
     performance.score >= activeLevel.targetScore;
 
   if (targetReached) {
     levelState.status = "won";
-    levelState.reason = "Starter objectives completed.";
+    levelState.reason = levelNumber === 2
+      ? "Advanced network objectives completed."
+      : "Starter objectives completed.";
     levelState.endedAt = game.time;
     stationInteraction.message = "LEVEL COMPLETE - Starter line operational.";
   } else if (passengerSystem.congestionPeak >= activeLevel.congestionLimit) {
@@ -460,8 +478,10 @@ function completeLevelIfNeeded() {
 function boardPassengers(train) {
   const queue = passengerSystem.waiting[train.stationId];
   const boardedIds = new Set();
+  const stationCapacity = levelNumber === 2 ? advancedLevel.stationCapacity : 6;
   for (const passenger of queue) {
     if (train.passengers.length >= train.capacity) break;
+    if (queue.length > stationCapacity && train.passengers.length >= train.capacity - 2) break;
     if (findTrackRoute(train.stationId, passenger.destinationId)) {
       train.passengers.push(passenger);
       boardedIds.add(passenger.id);
@@ -553,9 +573,13 @@ function updatePassengerSystem(deltaTime) {
       if (train.state === "stopped" && game.time < train.stopUntil) return;
       train.state = "moving";
       train.direction = to.x >= from.x ? 1 : -1;
-      const weatherSpeed = environmentalSwitches.rain ? 0.11 : 0.16;
-      const maintenanceSpeed = environmentalSwitches.maintenance ? 0.08 : weatherSpeed;
-      train.progress += deltaTime * maintenanceSpeed;
+      const baseSpeed = levelNumber === 2 ? 0.19 : 0.16;
+      const weatherSpeed = environmentalSwitches.rain ? baseSpeed * 0.72 : baseSpeed;
+      const maintenanceSpeed = environmentalSwitches.maintenance ? baseSpeed * 0.55 : weatherSpeed;
+      const capacityPenalty = train.passengers.length >= train.capacity
+        ? 0.88
+        : 1;
+      train.progress += deltaTime * maintenanceSpeed * capacityPenalty;
       if (train.progress >= 1) {
         train.stationId = train.travelTo;
         train.routeIndex += 1;
@@ -1094,7 +1118,7 @@ function drawPassengerStatus() {
   );
 
   context.fillStyle = "rgba(5, 9, 21, 0.82)";
-  roundedRect(34, 620, 292, 42, 8);
+  roundedRect(34, 620, 292, levelNumber === 2 ? 54 : 42, 8);
   context.fill();
   context.fillStyle = palette.text;
   context.font = "700 10px system-ui";
@@ -1112,6 +1136,12 @@ function drawPassengerStatus() {
   context.fillStyle = peakLevel.color;
   context.font = "700 10px system-ui";
   context.fillText(`PEAK ${passengerSystem.congestionPeak} / ${peakLevel.name}`, 194, 653);
+
+  if (levelNumber === 2) {
+    context.fillStyle = palette.muted;
+    context.font = "600 9px system-ui";
+    context.fillText(`STATION CAP ${advancedLevel.stationCapacity} / TRAIN ${advancedLevel.trainCapacity}`, 48, 662);
+  }
 }
 
 function drawResourceStatus() {
@@ -1249,9 +1279,10 @@ function drawStarterObjectives() {
   const stationDone = objectives.placedStationCount >= activeLevel.stationGoal;
   const trackDone = objectives.expansionTrackCount >= activeLevel.trackGoal;
   const passengerDone = objectives.transported >= activeLevel.passengerGoal;
+  const congestionDone = objectives.congestionControlled >= 1;
 
   context.fillStyle = "rgba(5, 9, 21, 0.90)";
-  roundedRect(34, 232, 302, 112, 8);
+  roundedRect(34, 232, 302, levelNumber === 2 ? 128 : 112, 8);
   context.fill();
 
   context.fillStyle = palette.cyan;
@@ -1278,6 +1309,14 @@ function drawStarterObjectives() {
       value: `${objectives.transported}/${activeLevel.passengerGoal}`,
     },
   ];
+
+  if (levelNumber === 2) {
+    objectiveRows.push({
+      label: "Control congestion",
+      done: congestionDone,
+      value: passengerSystem.congestionPeak < activeLevel.congestionLimit ? "SAFE" : "PRESSURE",
+    });
+  }
 
   objectiveRows.forEach((objective, index) => {
     const y = 286 + index * 16;
@@ -1426,6 +1465,14 @@ function drawEnvironmentalSwitches() {
     panelY + 104
   );
 
+  context.fillStyle = palette.muted;
+  context.font = "600 9px system-ui";
+  context.fillText(
+    `FLOW CHALLENGE: queues capped at ${advancedLevel.stationCapacity}`,
+    panelX + 14,
+    panelY + 112
+  );
+
   if (environmentalSwitches.rushHour) {
     context.fillStyle = palette.amber;
     context.font = "700 9px system-ui";
@@ -1472,7 +1519,7 @@ function drawHeader() {
   context.font = "600 11px system-ui";
   context.fillText(
     levelNumber === 2
-      ? "PHASE 15  /  LEVEL 2 RESOURCE CAP"
+      ? "PHASE 16  /  ADVANCED CONGESTION"
       : "PHASE 13  /  LEVEL 1 CONDITIONS",
     214,
     36
@@ -1564,7 +1611,7 @@ function drawFooter() {
 
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Timer / Score / PAX / Congestion / Resources / Progress", 1246, 703);
+  context.fillText("Advanced congestion / Passenger flow / Train capacity", 1246, 703);
   context.textAlign = "left";
 }
 
