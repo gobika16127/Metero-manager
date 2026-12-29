@@ -84,6 +84,33 @@ const starterLevel = {
   initialMessage: "Starter objective: place EAST PARK, connect it to CENTRAL, then transport 5 passengers.",
 };
 
+const tutorial = {
+  step: 0,
+  dismissed: false,
+  steps: [
+    {
+      title: "1. PLACE A STATION",
+      instruction: "Click the amber EAST PARK marker to activate it. Station placement costs 25 resources.",
+      condition: () => stations.find((station) => station.id === "east").active,
+    },
+    {
+      title: "2. BUILD A TRACK",
+      instruction: "Select CENTRAL, then EAST PARK to connect the two stations. Tracks cost 20 resources.",
+      condition: () => tracks.some((track) => trackKey(track.from, track.to) === "central:east"),
+    },
+    {
+      title: "3. TRANSPORT PASSENGERS",
+      instruction: "Wait for passengers to queue, then let the train stop to board and deliver them.",
+      condition: () => passengerSystem.transported > 0,
+    },
+    {
+      title: "4. MANAGE CONGESTION",
+      instruction: "Keep station queues below 8. BUSY and CROWDED warnings mean the network needs more capacity.",
+      condition: () => passengerSystem.congestionPeak >= 8,
+    },
+  ],
+};
+
 const constructionResources = {
   budget: 120,
   stationCost: 25,
@@ -238,6 +265,16 @@ function starterObjectiveProgress() {
     starterTrackCount: Math.min(starterLevel.trackGoal, starterTrackCount),
     transported: Math.min(starterLevel.passengerGoal, passengerSystem.transported),
   };
+}
+
+function updateTutorial() {
+  if (tutorial.dismissed) return;
+  while (
+    tutorial.step < tutorial.steps.length &&
+    tutorial.steps[tutorial.step].condition()
+  ) {
+    tutorial.step += 1;
+  }
 }
 
 function boardPassengers(train) {
@@ -1043,6 +1080,55 @@ function drawStarterObjectives() {
   });
 }
 
+function drawTutorial() {
+  if (tutorial.dismissed || tutorial.step >= tutorial.steps.length) return;
+  const current = tutorial.steps[tutorial.step];
+  const panelX = 944;
+  const panelY = 232;
+
+  context.fillStyle = "rgba(5, 9, 21, 0.94)";
+  roundedRect(panelX, panelY, 302, 112, 8);
+  context.fill();
+  context.strokeStyle = palette.cyan;
+  context.lineWidth = 1;
+  roundedRect(panelX + 0.5, panelY + 0.5, 301, 111, 8);
+  context.stroke();
+
+  context.fillStyle = palette.cyan;
+  context.font = "700 11px system-ui";
+  context.fillText("TUTORIAL", panelX + 14, panelY + 20);
+  context.fillStyle = palette.text;
+  context.font = "700 10px system-ui";
+  context.fillText(current.title, panelX + 14, panelY + 40);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  const words = current.instruction.split(" ");
+  const lines = [];
+  let line = "";
+  words.forEach((word) => {
+    const candidate = line ? `${line} ${word}` : word;
+    if (context.measureText(candidate).width > 272) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = candidate;
+    }
+  });
+  if (line) lines.push(line);
+  lines.slice(0, 3).forEach((text, index) => {
+    context.fillText(text, panelX + 14, panelY + 58 + index * 14);
+  });
+
+  context.fillStyle = palette.muted;
+  context.font = "600 9px system-ui";
+  context.fillText(`STEP ${tutorial.step + 1} / ${tutorial.steps.length}`, panelX + 14, panelY + 104);
+  context.textAlign = "right";
+  context.fillStyle = palette.cyan;
+  context.fillText("Click to dismiss", panelX + 288, panelY + 104);
+  context.textAlign = "left";
+}
+
 function peakCongestionColor() {
   const peak = passengerSystem.congestionPeak;
   if (peak >= congestionLevels[3].threshold) return "#ff5268";
@@ -1076,7 +1162,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 11  /  LEVEL 1 STARTER STAGE", 214, 36);
+  context.fillText("PHASE 12  /  LEVEL 1 TUTORIAL", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -1166,6 +1252,7 @@ function drawFooter() {
 function update(deltaTime) {
   game.time += deltaTime;
   updatePassengerSystem(deltaTime);
+  updateTutorial();
 }
 
 function render() {
@@ -1185,6 +1272,7 @@ function render() {
   drawPerformanceStatus();
   drawHudOverview();
   drawStarterObjectives();
+  drawTutorial();
   drawHeader();
   drawFooter();
 }
@@ -1215,7 +1303,19 @@ canvas.addEventListener("pointerleave", () => {
 });
 
 canvas.addEventListener("pointerdown", (event) => {
-  const station = stationAt(canvasPoint(event));
+  const point = canvasPoint(event);
+  if (
+    !tutorial.dismissed &&
+    point.x >= 944 &&
+    point.x <= 1246 &&
+    point.y >= 232 &&
+    point.y <= 344
+  ) {
+    tutorial.dismissed = true;
+    return;
+  }
+
+  const station = stationAt(point);
   if (!station) {
     stationInteraction.selectedId = null;
     stationInteraction.message = "Selection cleared.";
