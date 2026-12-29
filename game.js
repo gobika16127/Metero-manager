@@ -51,6 +51,7 @@ const metroZones = [
 ];
 
 const levelNumber = new URLSearchParams(window.location.search).get("level") === "2" ? 2 : 1;
+const hasSelectedLevel = new URLSearchParams(window.location.search).has("level");
 
 const starterStations = [
   { id: "north-west", name: "NORTH GATE", x: 329, y: 261, active: true },
@@ -143,7 +144,7 @@ const advancedLevel = {
 const activeLevel = levelNumber === 2 ? advancedLevel : starterLevel;
 
 const levelState = {
-  status: "menu",
+  status: hasSelectedLevel ? "playing" : "menu",
   reason: "",
   endedAt: null,
 };
@@ -607,7 +608,7 @@ function completeLevelIfNeeded() {
 
 function startLevel(level) {
   const targetUrl = level === 2 ? "?level=2" : "?level=1";
-  window.location.search = targetUrl;
+  window.location.href = `${window.location.pathname}${targetUrl}`;
 }
 
 function restartCurrentLevel() {
@@ -1927,10 +1928,8 @@ canvas.addEventListener("pointerdown", (event) => {
   playUiSound(520, 0.045, 0.012);
   if (levelState.status === "menu") {
     if (point.x >= 430 && point.x <= 850 && point.y >= 268 && point.y <= 326) {
-      levelState.status = "playing";
       startLevel(1);
     } else if (point.x >= 430 && point.x <= 850 && point.y >= 346 && point.y <= 404) {
-      levelState.status = "playing";
       startLevel(2);
     }
     return;
