@@ -84,6 +84,7 @@ const passengerSystem = {
   nextPassengerId: 1,
   nextSpawnAt: 1,
   transported: 0,
+  congestionPeak: 0,
   waiting: stations.reduce((queues, station) => {
     queues[station.id] = [];
     return queues;
@@ -107,6 +108,31 @@ const passengerSystem = {
     },
   ],
 };
+
+const congestionLevels = [
+  { name: "NORMAL", threshold: 0, color: palette.cyan },
+  { name: "BUSY", threshold: 4, color: palette.amber },
+  { name: "CROWDED", threshold: 8, color: "#ff8f70" },
+  { name: "CONGESTED", threshold: 12, color: "#ff5268" },
+];
+
+function congestionLevel(stationId) {
+  const queueLength = passengerSystem.waiting[stationId].length;
+  let level = congestionLevels[0];
+  congestionLevels.forEach((candidate) => {
+    if (queueLength >= candidate.threshold) level = candidate;
+  });
+  return level;
+}
+
+function updateCongestion() {
+  let peak = 0;
+  stations.forEach((station) => {
+    const queueLength = passengerSystem.waiting[station.id].length;
+    peak = Math.max(peak, queueLength);
+  });
+  passengerSystem.congestionPeak = peak;
+}
 
 function stationById(id) {
   return stations.find((station) => station.id === id);
@@ -291,6 +317,8 @@ function updatePassengerSystem(deltaTime) {
       prepareTrainDeparture(train);
     }
   });
+
+  updateCongestion();
 }
 
 function resizeCanvas() {
@@ -548,6 +576,8 @@ function drawStation(station, time) {
   const selected = stationInteraction.selectedId === station.id;
   const accent = station.active ? palette.cyan : palette.amber;
   const pulse = 0.65 + Math.sin(time * 3 + station.x * 0.02) * 0.18;
+  const congestion = congestionLevel(station.id);
+  const queueLength = passengerSystem.waiting[station.id].length;
 
   context.save();
   if (selected) {
@@ -600,6 +630,35 @@ function drawStation(station, time) {
   context.arc(station.x + 18, station.y - 19, 2, 0, Math.PI * 2);
   context.fill();
 
+  if (queueLength >= congestionLevels[1].threshold) {
+    const warningPulse = 1 + Math.sin(time * 5) * 0.16;
+    context.strokeStyle = congestion.color;
+    context.lineWidth = congestion.name === "CONGESTED" ? 4 : 3;
+    context.globalAlpha = congestion.name === "CONGESTED" ? 0.95 : 0.72;
+    context.beginPath();
+    context.arc(
+      station.x,
+      station.y,
+      (size + 14) * warningPulse,
+      0,
+      Math.PI * 2
+    );
+    context.stroke();
+    context.globalAlpha = 1;
+
+    context.fillStyle = congestion.color;
+    context.beginPath();
+    context.moveTo(station.x - 25, station.y - 39);
+    context.lineTo(station.x - 17, station.y - 53);
+    context.lineTo(station.x - 9, station.y - 39);
+    context.closePath();
+    context.fill();
+    context.fillStyle = palette.background;
+    context.font = "700 8px system-ui";
+    context.textAlign = "center";
+    context.fillText(String(queueLength), station.x - 17, station.y - 42);
+  }
+
   context.textAlign = "center";
   context.fillStyle = palette.text;
   context.font = "700 10px system-ui";
@@ -608,6 +667,11 @@ function drawStation(station, time) {
   context.fillStyle = station.active ? palette.cyan : palette.amber;
   context.font = "600 9px system-ui";
   context.fillText(station.active ? "ACTIVE" : "PLACE STATION", station.x, station.y + 58);
+  if (queueLength >= congestionLevels[1].threshold) {
+    context.fillStyle = congestion.color;
+    context.font = "700 9px system-ui";
+    context.fillText(congestion.name, station.x, station.y + 70);
+  }
   context.textAlign = "left";
   context.restore();
 }
@@ -741,6 +805,16 @@ function drawPassengerStatus() {
   context.fillStyle = palette.muted;
   context.font = "600 10px system-ui";
   context.fillText(`TRANSPORTED ${passengerSystem.transported}`, 48, 653);
+
+  const peakLevel = congestionLevel(
+    stations.reduce((highest, station) => (
+      passengerSystem.waiting[station.id].length >
+      passengerSystem.waiting[highest.id].length ? station : highest
+    ), stations[0]).id
+  );
+  context.fillStyle = peakLevel.color;
+  context.font = "700 10px system-ui";
+  context.fillText(`PEAK ${passengerSystem.congestionPeak} / ${peakLevel.name}`, 194, 653);
 }
 
 function drawTrackStatus() {
@@ -768,7 +842,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 6  /  METRO TRAIN SYSTEM", 214, 36);
+  context.fillText("PHASE 7  /  CONGESTION MANAGEMENT", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -830,9 +904,16 @@ function drawFooter() {
   context.fillStyle = palette.muted;
   context.fillText("STATION STOP", 920, 703);
 
+  context.fillStyle = "#ff5268";
+  context.beginPath();
+  context.arc(1014, 701, 5, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.muted;
+  context.fillText("CONGESTION", 1026, 703);
+
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Trains stop for passenger pickup and drop-off", 1246, 703);
+  context.fillText("Queue size raises station congestion warnings", 1246, 703);
   context.textAlign = "left";
 }
 
