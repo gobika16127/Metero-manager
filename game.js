@@ -80,6 +80,30 @@ const stationInteraction = {
   messageUntil: 0,
 };
 
+const passengerSystem = {
+  nextPassengerId: 1,
+  nextSpawnAt: 1,
+  transported: 0,
+  waiting: stations.reduce((queues, station) => {
+    queues[station.id] = [];
+    return queues;
+  }, {}),
+  trains: [
+    {
+      id: "line-1",
+      stationId: "north-west",
+      passengers: [],
+      capacity: 6,
+      route: [],
+      routeIndex: 0,
+      progress: 0,
+      travelFrom: null,
+      travelTo: null,
+      nextDepartureAt: 0,
+    },
+  ],
+};
+
 function stationById(id) {
   return stations.find((station) => station.id === id);
 }
@@ -104,6 +128,141 @@ function isValidTrack(fromId, toId) {
     validTrackPairs.has(trackKey(fromId, toId)) &&
     !hasTrack(fromId, toId)
   );
+}
+
+function findTrackRoute(fromId, toId) {
+  if (fromId === toId) return [fromId];
+
+  const graph = new Map();
+  stations.forEach((station) => graph.set(station.id, []));
+  tracks.forEach((track) => {
+    graph.get(track.from)?.push(track.to);
+    graph.get(track.to)?.push(track.from);
+  });
+
+  const queue = [{ id: fromId, path: [fromId] }];
+  const visited = new Set([fromId]);
+  while (queue.length > 0) {
+    const current = queue.shift();
+    for (const neighborId of graph.get(current.id) || []) {
+      if (visited.has(neighborId)) continue;
+      const path = [...current.path, neighborId];
+      if (neighborId === toId) return path;
+      visited.add(neighborId);
+      queue.push({ id: neighborId, path });
+    }
+  }
+  return null;
+}
+
+function activeStations() {
+  return stations.filter((station) => station.active);
+}
+
+function spawnPassenger() {
+  const availableStations = activeStations();
+  if (availableStations.length < 2) return;
+
+  const origin = availableStations[Math.floor(Math.random() * availableStations.length)];
+  const destinations = availableStations.filter((station) => station.id !== origin.id);
+  const destination = destinations[Math.floor(Math.random() * destinations.length)];
+  passengerSystem.waiting[origin.id].push({
+    id: passengerSystem.nextPassengerId,
+    originId: origin.id,
+    destinationId: destination.id,
+  });
+  passengerSystem.nextPassengerId += 1;
+}
+
+function boardPassengers(train) {
+  const queue = passengerSystem.waiting[train.stationId];
+  const boardedIds = new Set();
+  for (const passenger of queue) {
+    if (train.passengers.length >= train.capacity) break;
+    if (findTrackRoute(train.stationId, passenger.destinationId)) {
+      train.passengers.push(passenger);
+      boardedIds.add(passenger.id);
+    }
+  }
+  passengerSystem.waiting[train.stationId] = queue.filter(
+    (passenger) => !boardedIds.has(passenger.id)
+  );
+}
+
+function prepareTrainDeparture(train) {
+  if (train.passengers.length === 0) {
+    train.nextDepartureAt = game.time + 1;
+    return;
+  }
+
+  const passenger = train.passengers[0];
+  const route = findTrackRoute(train.stationId, passenger.destinationId);
+  if (!route || route.length < 2) {
+    train.passengers = train.passengers.filter((item) => item.id !== passenger.id);
+    passengerSystem.waiting[train.stationId].push(passenger);
+    train.nextDepartureAt = game.time + 1;
+    return;
+  }
+
+  train.route = route;
+  train.routeIndex = 0;
+  train.travelFrom = route[0];
+  train.travelTo = route[1];
+  train.progress = 0;
+  train.nextDepartureAt = game.time + 2;
+}
+
+function offboardPassengers(train) {
+  const remaining = [];
+  train.passengers.forEach((passenger) => {
+    if (passenger.destinationId === train.stationId) {
+      passengerSystem.transported += 1;
+    } else {
+      remaining.push(passenger);
+    }
+  });
+  train.passengers = remaining;
+}
+
+function updatePassengerSystem(deltaTime) {
+  void deltaTime;
+  if (game.time >= passengerSystem.nextSpawnAt) {
+    spawnPassenger();
+    passengerSystem.nextSpawnAt = game.time + 1.8 + Math.random() * 1.2;
+  }
+
+  passengerSystem.trains.forEach((train) => {
+    if (train.travelFrom && train.travelTo) {
+      const from = stationById(train.travelFrom);
+      const to = stationById(train.travelTo);
+      train.progress += deltaTime * 0.16;
+      if (train.progress >= 1) {
+        train.stationId = train.travelTo;
+        train.routeIndex += 1;
+        train.travelFrom = null;
+        train.travelTo = null;
+        train.progress = 0;
+        offboardPassengers(train);
+
+        if (train.routeIndex + 1 < train.route.length) {
+          train.travelFrom = train.route[train.routeIndex];
+          train.travelTo = train.route[train.routeIndex + 1];
+          train.progress = 0;
+        } else {
+          train.route = [];
+          train.routeIndex = 0;
+          train.nextDepartureAt = game.time + 1.2;
+        }
+      }
+      void from;
+      void to;
+      return;
+    }
+
+    if (game.time < train.nextDepartureAt) return;
+    if (train.passengers.length === 0) boardPassengers(train);
+    prepareTrainDeparture(train);
+  });
 }
 
 function resizeCanvas() {
@@ -429,6 +588,113 @@ function drawStations(time) {
   stations.forEach((station) => drawStation(station, time));
 }
 
+function drawPassengerQueues() {
+  stations.forEach((station) => {
+    const queue = passengerSystem.waiting[station.id];
+    if (queue.length === 0) return;
+
+    const visibleCount = Math.min(queue.length, 8);
+    context.save();
+    context.fillStyle = "rgba(5, 9, 21, 0.88)";
+    roundedRect(station.x + 31, station.y - 27, 88, 34, 8);
+    context.fill();
+
+    context.fillStyle = palette.text;
+    context.font = "700 9px system-ui";
+    context.fillText(`WAIT ${queue.length}`, station.x + 41, station.y - 15);
+
+    for (let index = 0; index < visibleCount; index += 1) {
+      const passenger = queue[index];
+      const destination = stationById(passenger.destinationId);
+      context.fillStyle = destination && destination.active ? palette.amber : palette.muted;
+      context.beginPath();
+      context.arc(station.x + 43 + index * 8, station.y - 5, 2.8, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.restore();
+  });
+}
+
+function drawTrains(time) {
+  passengerSystem.trains.forEach((train) => {
+    let x;
+    let y;
+    if (train.travelFrom && train.travelTo) {
+      const from = stationById(train.travelFrom);
+      const to = stationById(train.travelTo);
+      x = from.x + (to.x - from.x) * train.progress;
+      y = from.y + (to.y - from.y) * train.progress;
+    } else {
+      const station = stationById(train.stationId);
+      x = station.x;
+      y = station.y;
+    }
+
+    context.save();
+    context.translate(x, y);
+    context.fillStyle = "rgba(5, 9, 21, 0.92)";
+    context.strokeStyle = palette.cyan;
+    context.lineWidth = 2;
+    roundedRect(-23, -12, 46, 24, 7);
+    context.fill();
+    context.stroke();
+
+    context.fillStyle = palette.cyan;
+    context.beginPath();
+    context.moveTo(-14, -5);
+    context.lineTo(-8, -5);
+    context.lineTo(-8, 5);
+    context.lineTo(-14, 5);
+    context.closePath();
+    context.fill();
+    context.beginPath();
+    context.moveTo(8, -5);
+    context.lineTo(14, -5);
+    context.lineTo(14, 5);
+    context.lineTo(8, 5);
+    context.closePath();
+    context.fill();
+
+    context.strokeStyle = palette.text;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(-5, 0);
+    context.lineTo(5, 0);
+    context.stroke();
+
+    context.fillStyle = palette.amber;
+    context.beginPath();
+    context.arc(17, -16, 7 + Math.sin(time * 4) * 1.2, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = palette.background;
+    context.font = "700 8px system-ui";
+    context.textAlign = "center";
+    context.fillText(String(train.passengers.length), 17, -13);
+    context.restore();
+  });
+}
+
+function drawPassengerStatus() {
+  const waitingCount = stations.reduce(
+    (total, station) => total + passengerSystem.waiting[station.id].length,
+    0
+  );
+  const aboardCount = passengerSystem.trains.reduce(
+    (total, train) => total + train.passengers.length,
+    0
+  );
+
+  context.fillStyle = "rgba(5, 9, 21, 0.82)";
+  roundedRect(34, 620, 292, 42, 8);
+  context.fill();
+  context.fillStyle = palette.text;
+  context.font = "700 10px system-ui";
+  context.fillText(`WAITING ${waitingCount}  /  ABOARD ${aboardCount}`, 48, 638);
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText(`TRANSPORTED ${passengerSystem.transported}`, 48, 653);
+}
+
 function drawTrackStatus() {
   context.fillStyle = "rgba(5, 9, 21, 0.82)";
   roundedRect(34, 70, 470, 30, 8);
@@ -454,7 +720,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 4  /  METRO TRACK CONSTRUCTION", 214, 36);
+  context.fillText("PHASE 5  /  PASSENGER SYSTEM", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -504,14 +770,22 @@ function drawFooter() {
   context.fillStyle = palette.muted;
   context.fillText("METRO TRACK", 704, 703);
 
+  context.fillStyle = palette.amber;
+  context.beginPath();
+  context.arc(800, 701, 4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.muted;
+  context.fillText("PASSENGER", 811, 703);
+
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Select 2 active stations to connect", 1246, 703);
+  context.fillText("Passengers auto-board and travel on connected tracks", 1246, 703);
   context.textAlign = "left";
 }
 
 function update(deltaTime) {
   game.time += deltaTime;
+  updatePassengerSystem(deltaTime);
 }
 
 function render() {
@@ -523,6 +797,9 @@ function render() {
   drawMetroZones(game.time);
   drawTracks(game.time);
   drawStations(game.time);
+  drawPassengerQueues();
+  drawTrains(game.time);
+  drawPassengerStatus();
   drawTrackStatus();
   drawHeader();
   drawFooter();
