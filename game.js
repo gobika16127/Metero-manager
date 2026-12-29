@@ -127,8 +127,8 @@ const starterLevel = {
 const advancedLevel = {
   name: "EXPANDED NETWORK",
   number: 2,
-  stationGoal: 3,
-  trackGoal: 3,
+  stationGoal: 2,
+  trackGoal: 2,
   passengerGoal: 12,
   targetScore: 180,
   congestionLimit: 10,
@@ -177,11 +177,39 @@ const environmentalSwitches = {
   maintenance: false,
 };
 
+const environmentalRules = {
+  rain: {
+    label: "RAIN",
+    activationCost: 5,
+    upkeepCost: 1,
+    upkeepInterval: 15,
+  },
+  rushHour: {
+    label: "RUSH HOUR",
+    activationCost: 8,
+    upkeepCost: 2,
+    upkeepInterval: 12,
+  },
+  maintenance: {
+    label: "MAINTENANCE",
+    activationCost: 6,
+    upkeepCost: 1,
+    upkeepInterval: 15,
+  },
+};
+
+const resourceCapStatus = {
+  strict: true,
+  lastCapWarningAt: -10,
+};
+
 const constructionResources = {
   budget: 120,
+  hardCap: 120,
   stationCost: 25,
   trackCost: 20,
   spent: 0,
+  lastSwitchUpkeepAt: 0,
 };
 
 const performance = {
@@ -277,6 +305,51 @@ function remainingResources() {
   return constructionResources.budget - constructionResources.spent;
 }
 
+function spendResources(amount, reason) {
+  if (amount < 0 || amount > remainingResources()) return false;
+  const nextSpent = constructionResources.spent + amount;
+  if (nextSpent > constructionResources.hardCap) {
+    if (game.time - resourceCapStatus.lastCapWarningAt > 2) {
+      stationInteraction.message = "STRICT RESOURCE CAP: expansion unavailable.";
+      stationInteraction.messageUntil = game.time + 3;
+      resourceCapStatus.lastCapWarningAt = game.time;
+    }
+    return false;
+  }
+  constructionResources.spent = Math.min(
+    constructionResources.hardCap,
+    constructionResources.spent + amount
+  );
+  if (reason) stationInteraction.message = reason;
+  return true;
+}
+
+function updateEnvironmentalResourceCosts() {
+  if (levelNumber !== 2) return;
+  if (game.time - constructionResources.lastSwitchUpkeepAt < 12) return;
+
+  const activeSwitches = Object.keys(environmentalSwitches).filter(
+    (key) => environmentalSwitches[key]
+  );
+  const upkeep = activeSwitches.reduce((total, key) => (
+    total + environmentalRules[key].upkeepCost
+  ), 0);
+
+  if (upkeep > 0) {
+    if (upkeep <= remainingResources()) {
+      spendResources(upkeep);
+    } else {
+      Object.keys(environmentalSwitches).forEach((key) => {
+        environmentalSwitches[key] = false;
+      });
+      stationInteraction.message = "Resource cap reached; environmental switches disabled.";
+      stationInteraction.messageUntil = game.time + 3;
+    }
+  }
+  resourceCapStatus.strict = remainingResources() <= constructionResources.hardCap;
+  constructionResources.lastSwitchUpkeepAt = game.time;
+}
+
 function findTrackRoute(fromId, toId) {
   if (fromId === toId) return [fromId];
 
@@ -336,14 +409,12 @@ function starterObjectiveProgress() {
 function levelObjectiveProgress() {
   const placedStationCount = stations.filter((station) => station.active).length -
     (levelNumber === 2 ? 3 : 3);
-  const expansionTracks = tracks.filter((track) => (
-    levelNumber === 2
-      ? track.from !== "north-west" && track.to !== "north-west"
-      : track.from === "east" || track.to === "east"
-  ));
   return {
     placedStationCount: Math.min(activeLevel.stationGoal, Math.max(0, placedStationCount)),
-    expansionTrackCount: Math.min(activeLevel.trackGoal, expansionTracks.length),
+    expansionTrackCount: Math.min(
+      activeLevel.trackGoal,
+      levelNumber === 2 ? tracks.length - advancedTracks.length : tracks.length
+    ),
     transported: Math.min(activeLevel.passengerGoal, passengerSystem.transported),
   };
 }
@@ -531,6 +602,7 @@ function updatePassengerSystem(deltaTime) {
 
   updateCongestion();
   calculatePerformance();
+  updateEnvironmentalResourceCosts();
 }
 
 function resizeCanvas() {
@@ -1049,12 +1121,12 @@ function drawResourceStatus() {
     : palette.amber;
 
   context.fillStyle = "rgba(5, 9, 21, 0.88)";
-  roundedRect(1006, 70, 240, 54, 8);
+  roundedRect(1006, 70, 240, 74, 8);
   context.fill();
 
   context.fillStyle = palette.muted;
   context.font = "600 10px system-ui";
-  context.fillText("CONSTRUCTION RESOURCE", 1020, 89);
+  context.fillText("RESOURCE CAP", 1020, 89);
 
   context.fillStyle = resourceColor;
   context.font = "700 18px system-ui";
@@ -1062,13 +1134,21 @@ function drawResourceStatus() {
 
   context.fillStyle = palette.muted;
   context.font = "600 10px system-ui";
-  context.fillText(`/ ${constructionResources.budget}  REMAINING`, 1060, 112);
+  context.fillText(`/ ${constructionResources.hardCap}  REMAINING`, 1060, 112);
+
+  context.fillStyle = remaining === 0 ? "#ff5268" : palette.muted;
+  context.font = "700 9px system-ui";
+  context.fillText(
+    remaining === 0 ? "STRICT CAP REACHED" : `SPENT ${constructionResources.spent}`,
+    1020,
+    127
+  );
 
   context.fillStyle = "rgba(93, 226, 242, 0.16)";
-  roundedRect(1020, 116, 210, 4, 2);
+  roundedRect(1020, 136, 210, 4, 2);
   context.fill();
   context.fillStyle = resourceColor;
-  roundedRect(1020, 116, 210 * Math.max(0, remaining / constructionResources.budget), 4, 2);
+  roundedRect(1020, 136, 210 * Math.max(0, remaining / constructionResources.hardCap), 4, 2);
   context.fill();
 }
 
@@ -1338,10 +1418,18 @@ function drawEnvironmentalSwitches() {
     context.textAlign = "left";
   });
 
+  context.fillStyle = palette.muted;
+  context.font = "600 9px system-ui";
+  context.fillText(
+    `SWITCH COSTS: RAIN 5 / RUSH 8 / MAINT 6`,
+    panelX + 14,
+    panelY + 104
+  );
+
   if (environmentalSwitches.rushHour) {
     context.fillStyle = palette.amber;
     context.font = "700 9px system-ui";
-    context.fillText("HIGH DEMAND ACTIVE", panelX + 14, panelY + 104);
+    context.fillText("HIGH DEMAND ACTIVE", panelX + 186, panelY + 104);
   }
 }
 
@@ -1384,7 +1472,7 @@ function drawHeader() {
   context.font = "600 11px system-ui";
   context.fillText(
     levelNumber === 2
-      ? "PHASE 14  /  LEVEL 2 ADVANCED STAGE"
+      ? "PHASE 15  /  LEVEL 2 RESOURCE CAP"
       : "PHASE 13  /  LEVEL 1 CONDITIONS",
     214,
     36
@@ -1551,9 +1639,18 @@ canvas.addEventListener("pointerdown", (event) => {
     const switchIndex = Math.floor((point.y - 232 - 43 + 11) / 22);
     const keys = ["rain", "rushHour", "maintenance"];
     if (keys[switchIndex] !== undefined) {
-      environmentalSwitches[keys[switchIndex]] = !environmentalSwitches[keys[switchIndex]];
-      stationInteraction.message = `${keys[switchIndex].toUpperCase()} switch ${
-        environmentalSwitches[keys[switchIndex]] ? "enabled" : "disabled"
+      const key = keys[switchIndex];
+      const rule = environmentalRules[key];
+      if (!environmentalSwitches[key]) {
+        if (!spendResources(rule.activationCost, `${rule.label} enabled (-${rule.activationCost} resources).`)) {
+          stationInteraction.message = `Resource cap reached; ${rule.label} cannot be enabled.`;
+          stationInteraction.messageUntil = game.time + 3;
+          return;
+        }
+      }
+      environmentalSwitches[key] = !environmentalSwitches[key];
+      stationInteraction.message = `${rule.label} switch ${
+        environmentalSwitches[key] ? "enabled" : "disabled"
       }.`;
       stationInteraction.messageUntil = game.time + 2;
       return;
@@ -1584,8 +1681,8 @@ canvas.addEventListener("pointerdown", (event) => {
       stationInteraction.messageUntil = game.time + 3;
       return;
     }
+    if (!spendResources(constructionResources.stationCost)) return;
     station.active = true;
-    constructionResources.spent += constructionResources.stationCost;
     stationInteraction.selectedId = null;
     stationInteraction.message = `${station.name} placed (-${constructionResources.stationCost} resources).`;
     stationInteraction.messageUntil = game.time + 3;
@@ -1614,8 +1711,8 @@ canvas.addEventListener("pointerdown", (event) => {
   } else if (remainingResources() < constructionResources.trackCost) {
     stationInteraction.message = "Insufficient resources to build this track.";
   } else {
+    if (!spendResources(constructionResources.trackCost)) return;
     tracks.push({ from: fromId, to: toId });
-    constructionResources.spent += constructionResources.trackCost;
     performance.efficiencyPoints += 15;
     stationInteraction.message = `Track built (-${constructionResources.trackCost} resources): ${stationById(fromId).name} - ${station.name}.`;
   }
