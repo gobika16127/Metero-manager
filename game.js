@@ -54,9 +54,7 @@ const stations = [
   { id: "north-west", name: "NORTH GATE", x: 329, y: 261, active: true },
   { id: "central", name: "CENTRAL", x: 615, y: 261, active: true },
   { id: "east", name: "EAST PARK", x: 907, y: 261, active: false },
-  { id: "west", name: "WEST HUB", x: 329, y: 479, active: false },
   { id: "city-center", name: "CITY CENTER", x: 615, y: 479, active: true },
-  { id: "terminal", name: "EAST TERMINAL", x: 907, y: 479, active: false },
 ];
 
 const tracks = [
@@ -67,18 +65,23 @@ const tracks = [
 const validTrackPairs = new Set([
   "central:north-west",
   "central:east",
-  "city-center:west",
-  "city-center:terminal",
-  "north-west:west",
   "central:city-center",
-  "east:terminal",
 ]);
 
 const stationInteraction = {
   hoverId: null,
   selectedId: null,
-  message: "Select an active station, then another station to build a track.",
+  message: "Starter objective: place EAST PARK, connect it to CENTRAL, then transport 5 passengers.",
   messageUntil: 0,
+};
+
+const starterLevel = {
+  name: "STARTER LINE",
+  number: 1,
+  stationGoal: 1,
+  trackGoal: 1,
+  passengerGoal: 5,
+  initialMessage: "Starter objective: place EAST PARK, connect it to CENTRAL, then transport 5 passengers.",
 };
 
 const constructionResources = {
@@ -225,6 +228,18 @@ function spawnPassenger() {
   passengerSystem.nextPassengerId += 1;
 }
 
+function starterObjectiveProgress() {
+  const placedStationCount = stations.filter((station) => station.active).length - 3;
+  const starterTrackCount = tracks.filter((track) => (
+    track.from === "east" || track.to === "east"
+  )).length;
+  return {
+    placedStationCount: Math.min(starterLevel.stationGoal, placedStationCount),
+    starterTrackCount: Math.min(starterLevel.trackGoal, starterTrackCount),
+    transported: Math.min(starterLevel.passengerGoal, passengerSystem.transported),
+  };
+}
+
 function boardPassengers(train) {
   const queue = passengerSystem.waiting[train.stationId];
   const boardedIds = new Set();
@@ -310,7 +325,7 @@ function calculatePerformance() {
 function updatePassengerSystem(deltaTime) {
   if (game.time >= passengerSystem.nextSpawnAt) {
     spawnPassenger();
-    passengerSystem.nextSpawnAt = game.time + 1.8 + Math.random() * 1.2;
+    passengerSystem.nextSpawnAt = game.time + 2.8 + Math.random() * 1.2;
   }
 
   passengerSystem.trains.forEach((train) => {
@@ -929,9 +944,11 @@ function formatGameTime(seconds) {
 
 function levelProgress() {
   const progressFromTime = Math.min(1, game.time / game.levelDuration);
-  const transportGoal = 20;
+  const transportGoal = starterLevel.passengerGoal;
   const progressFromPassengers = Math.min(1, passengerSystem.transported / transportGoal);
-  const progressFromNetwork = Math.min(1, tracks.length / 7);
+  const progressFromNetwork = Math.min(1, tracks.filter((track) => (
+    track.from === "east" || track.to === "east"
+  )).length / starterLevel.trackGoal);
   return Math.max(0, Math.min(1,
     progressFromTime * 0.35 +
     progressFromPassengers * 0.45 +
@@ -987,6 +1004,45 @@ function drawHudOverview() {
   context.fillText(`LEVEL ${Math.round(progress * 100)}%  /  ${formatGameTime(remainingTime)} REMAINING`, 48, 214);
 }
 
+function drawStarterObjectives() {
+  const objectives = starterObjectiveProgress();
+  const stationDone = objectives.placedStationCount >= starterLevel.stationGoal;
+  const trackDone = objectives.starterTrackCount >= starterLevel.trackGoal;
+  const passengerDone = objectives.transported >= starterLevel.passengerGoal;
+
+  context.fillStyle = "rgba(5, 9, 21, 0.90)";
+  roundedRect(34, 232, 302, 112, 8);
+  context.fill();
+
+  context.fillStyle = palette.cyan;
+  context.font = "700 11px system-ui";
+  context.fillText(`LEVEL ${starterLevel.number}  /  ${starterLevel.name}`, 48, 252);
+  context.fillStyle = palette.muted;
+  context.font = "600 9px system-ui";
+  context.fillText("STARTER OBJECTIVES", 48, 266);
+
+  const objectiveRows = [
+    { label: "Place EAST PARK", done: stationDone, value: `${objectives.placedStationCount}/${starterLevel.stationGoal}` },
+    { label: "Connect EAST PARK", done: trackDone, value: `${objectives.starterTrackCount}/${starterLevel.trackGoal}` },
+    { label: "Transport passengers", done: passengerDone, value: `${objectives.transported}/${starterLevel.passengerGoal}` },
+  ];
+
+  objectiveRows.forEach((objective, index) => {
+    const y = 286 + index * 16;
+    context.fillStyle = objective.done ? palette.cyan : palette.amber;
+    context.beginPath();
+    context.arc(53, y - 3, 4, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = objective.done ? palette.cyan : palette.text;
+    context.font = "600 10px system-ui";
+    context.fillText(objective.label, 66, y);
+    context.textAlign = "right";
+    context.fillStyle = palette.muted;
+    context.fillText(objective.value, 322, y);
+    context.textAlign = "left";
+  });
+}
+
 function peakCongestionColor() {
   const peak = passengerSystem.congestionPeak;
   if (peak >= congestionLevels[3].threshold) return "#ff5268";
@@ -1020,7 +1076,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 10  /  TIMER & HUD", 214, 36);
+  context.fillText("PHASE 11  /  LEVEL 1 STARTER STAGE", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -1128,6 +1184,7 @@ function render() {
   drawResourceStatus();
   drawPerformanceStatus();
   drawHudOverview();
+  drawStarterObjectives();
   drawHeader();
   drawFooter();
 }
