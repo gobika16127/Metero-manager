@@ -87,6 +87,15 @@ const constructionResources = {
   spent: 0,
 };
 
+const performance = {
+  passengerPoints: 0,
+  efficiencyPoints: 0,
+  congestionPenalty: 0,
+  score: 0,
+  grade: "C",
+  lastCongestionPenaltyAt: 0,
+};
+
 const passengerSystem = {
   nextPassengerId: 1,
   nextSpawnAt: 1,
@@ -264,11 +273,37 @@ function offboardPassengers(train) {
   train.passengers.forEach((passenger) => {
     if (passenger.destinationId === train.stationId) {
       passengerSystem.transported += 1;
+      performance.passengerPoints += 10;
     } else {
       remaining.push(passenger);
     }
   });
   train.passengers = remaining;
+}
+
+function calculatePerformance() {
+  const congestedStations = stations.filter(
+    (station) => passengerSystem.waiting[station.id].length >= congestionLevels[2].threshold
+  ).length;
+
+  if (game.time - performance.lastCongestionPenaltyAt >= 5) {
+    if (congestedStations > 0) {
+      performance.congestionPenalty += congestedStations * 2;
+      performance.lastCongestionPenaltyAt = game.time;
+    }
+  }
+
+  performance.score = Math.max(
+    0,
+    performance.passengerPoints +
+    performance.efficiencyPoints -
+    performance.congestionPenalty
+  );
+
+  if (performance.score >= 300) performance.grade = "A";
+  else if (performance.score >= 180) performance.grade = "B";
+  else if (performance.score >= 80) performance.grade = "C";
+  else performance.grade = "D";
 }
 
 function updatePassengerSystem(deltaTime) {
@@ -330,6 +365,7 @@ function updatePassengerSystem(deltaTime) {
   });
 
   updateCongestion();
+  calculatePerformance();
 }
 
 function resizeCanvas() {
@@ -858,6 +894,31 @@ function drawResourceStatus() {
   context.fill();
 }
 
+function drawPerformanceStatus() {
+  const scoreColor = performance.grade === "A"
+    ? palette.cyan
+    : performance.grade === "D"
+      ? "#ff5268"
+      : palette.amber;
+
+  context.fillStyle = "rgba(5, 9, 21, 0.88)";
+  roundedRect(338, 620, 322, 42, 8);
+  context.fill();
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText("PERFORMANCE", 352, 638);
+  context.fillStyle = scoreColor;
+  context.font = "700 18px system-ui";
+  context.fillText(String(performance.score), 352, 656);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText(`GRADE ${performance.grade}`, 428, 656);
+  context.fillText(`+PAX ${performance.passengerPoints}`, 500, 656);
+  context.fillText(`-CONGESTION ${performance.congestionPenalty}`, 570, 656);
+}
+
 function drawTrackStatus() {
   context.fillStyle = "rgba(5, 9, 21, 0.82)";
   roundedRect(34, 70, 470, 30, 8);
@@ -883,7 +944,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 8  /  RESOURCE MANAGEMENT", 214, 36);
+  context.fillText("PHASE 9  /  SCORE & PERFORMANCE", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -957,9 +1018,16 @@ function drawFooter() {
   context.fillStyle = palette.muted;
   context.fillText("BUDGET", 1152, 703);
 
+  context.fillStyle = palette.cyan;
+  context.beginPath();
+  context.arc(1204, 701, 4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.muted;
+  context.fillText("SCORE", 1215, 703);
+
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Station 25 / Track 20", 1246, 703);
+  context.fillText("Transport +10 / Congestion penalty", 1246, 703);
   context.textAlign = "left";
 }
 
@@ -982,6 +1050,7 @@ function render() {
   drawPassengerStatus();
   drawTrackStatus();
   drawResourceStatus();
+  drawPerformanceStatus();
   drawHeader();
   drawFooter();
 }
@@ -1058,6 +1127,7 @@ canvas.addEventListener("pointerdown", (event) => {
   } else {
     tracks.push({ from: fromId, to: toId });
     constructionResources.spent += constructionResources.trackCost;
+    performance.efficiencyPoints += 15;
     stationInteraction.message = `Track built (-${constructionResources.trackCost} resources): ${stationById(fromId).name} - ${station.name}.`;
   }
   stationInteraction.messageUntil = game.time + 3;
