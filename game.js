@@ -10,7 +10,7 @@ const levels = [
     name: "First Departure",
     target: 40,
     time: 120,
-    trackLimit: 6,
+    trackLimit: 5,
     capacity: 12,
     demand: 2,
     stations: [
@@ -25,7 +25,7 @@ const levels = [
     name: "Rush Hour",
     target: 80,
     time: 150,
-    trackLimit: 7,
+    trackLimit: 6,
     capacity: 12,
     demand: 1.5,
     river: 480,
@@ -44,8 +44,8 @@ const levels = [
 ];
 
 const queryLevel = Number(new URLSearchParams(location.search).get("level"));
-const levelIndex = Number.isInteger(queryLevel) && queryLevel >= 0 && queryLevel < levels.length
-  ? queryLevel
+const levelIndex = queryLevel === 2
+  ? 1
   : 0;
 const level = levels[levelIndex];
 
@@ -117,6 +117,13 @@ function addLink(a, b) {
   links.push({ a, b, key, crosses: crossesRiver(a, b) });
   trains.push(createTrain(links[links.length - 1]));
   return null;
+}
+
+function initialNetworkMessage() {
+  if (levelIndex === 0) {
+    return "Level 1 ready. Connect Oak to Harbor and Park to complete the starter network.";
+  }
+  return "Level 2 ready. Build a route across the river and prepare for flood maintenance.";
 }
 
 function createTrain(link) {
@@ -232,16 +239,16 @@ function finish(won, reason) {
   }
   document.querySelector("#next-level")?.addEventListener("click", () => {
     if (state.transitionTimer) clearTimeout(state.transitionTimer);
-    location.search = "?level=1";
+    location.search = "?level=2";
   });
   document.querySelector("#play-again")?.addEventListener("click", () => {
-    location.search = "";
+    location.search = "?level=1";
   });
   document.querySelector("#retry")?.addEventListener("click", () => location.reload());
 
   if (won && levelIndex === 0) {
     state.transitionTimer = window.setTimeout(() => {
-      location.search = "?level=1";
+      location.search = "?level=2";
     }, 3200);
   }
 }
@@ -493,9 +500,11 @@ document.addEventListener("keydown", (event) => {
 });
 
 ui.level.textContent = String(levelIndex + 1);
+document.title = `Metro Manager - Level ${levelIndex + 1}`;
 ui.objective.textContent =
   `${level.name}: select two stations to build tracks, connect the map, and deliver ${level.target} passengers.`;
 ui.bridge.hidden = level.river === undefined;
+ui.status.textContent = initialNetworkMessage();
 
 addLink(stations[level.initial[0]], stations[level.initial[1]]);
 resizeCanvas();
