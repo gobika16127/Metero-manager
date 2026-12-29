@@ -7,7 +7,47 @@ const game = {
   width: 1280,
   height: 720,
   lastTime: 0,
+  time: 0,
 };
+
+const palette = {
+  background: "#07101f",
+  panel: "#0d1a2d",
+  grid: "rgba(90, 218, 241, 0.13)",
+  gridStrong: "rgba(90, 218, 241, 0.23)",
+  road: "#172536",
+  roadEdge: "#26394d",
+  lane: "rgba(126, 159, 181, 0.28)",
+  building: "#182c43",
+  buildingLight: "#244261",
+  buildingDark: "#101e31",
+  cyan: "#5de2f2",
+  cyanSoft: "rgba(93, 226, 242, 0.18)",
+  amber: "#f6bd60",
+  amberSoft: "rgba(246, 189, 96, 0.16)",
+  text: "#d8edf5",
+  muted: "#7593a7",
+};
+
+const cityBlocks = [
+  { x: 46, y: 96, w: 270, h: 140, type: "residential" },
+  { x: 346, y: 96, w: 236, h: 140, type: "commercial" },
+  { x: 632, y: 96, w: 242, h: 140, type: "civic" },
+  { x: 924, y: 96, w: 310, h: 140, type: "residential" },
+  { x: 46, y: 286, w: 270, h: 168, type: "commercial" },
+  { x: 346, y: 286, w: 236, h: 168, type: "residential" },
+  { x: 632, y: 286, w: 242, h: 168, type: "civic" },
+  { x: 924, y: 286, w: 310, h: 168, type: "commercial" },
+  { x: 46, y: 504, w: 270, h: 158, type: "civic" },
+  { x: 346, y: 504, w: 236, h: 158, type: "residential" },
+  { x: 632, y: 504, w: 242, h: 158, type: "commercial" },
+  { x: 924, y: 504, w: 310, h: 158, type: "residential" },
+];
+
+const metroZones = [
+  { x: 346, y: 286, w: 236, h: 168, label: "CENTRAL CORE", accent: palette.cyan },
+  { x: 632, y: 504, w: 242, h: 158, label: "EAST TERMINAL", accent: palette.amber },
+];
 
 function resizeCanvas() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -26,15 +66,253 @@ function resizeCanvas() {
   );
 }
 
+function roundedRect(x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.arcTo(x + width, y, x + width, y + height, r);
+  context.arcTo(x + width, y + height, x, y + height, r);
+  context.arcTo(x, y + height, x, y, r);
+  context.arcTo(x, y, x + width, y, r);
+  context.closePath();
+}
+
+function pseudoRandom(seed) {
+  const value = Math.sin(seed * 12.9898) * 43758.5453;
+  return value - Math.floor(value);
+}
+
+function drawBackground() {
+  const gradient = context.createLinearGradient(0, 0, 0, game.height);
+  gradient.addColorStop(0, "#081525");
+  gradient.addColorStop(0.55, "#07101f");
+  gradient.addColorStop(1, "#050915");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, game.width, game.height);
+
+  context.fillStyle = "rgba(78, 165, 200, 0.05)";
+  context.beginPath();
+  context.arc(1080, 100, 290, 0, Math.PI * 2);
+  context.fill();
+
+  context.fillStyle = "rgba(93, 226, 242, 0.035)";
+  context.beginPath();
+  context.arc(245, 610, 330, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawRoadNetwork() {
+  const roads = [
+    { x: 0, y: 250, w: 1280, h: 22 },
+    { x: 0, y: 468, w: 1280, h: 22 },
+    { x: 318, y: 62, w: 22, h: 616 },
+    { x: 604, y: 62, w: 22, h: 616 },
+    { x: 896, y: 62, w: 22, h: 616 },
+  ];
+
+  roads.forEach((road) => {
+    context.fillStyle = palette.roadEdge;
+    context.fillRect(road.x - 3, road.y - 3, road.w + 6, road.h + 6);
+    context.fillStyle = palette.road;
+    context.fillRect(road.x, road.y, road.w, road.h);
+
+    context.fillStyle = palette.lane;
+    if (road.w > road.h) {
+      context.fillRect(road.x + 8, road.y + road.h / 2 - 1, road.w - 16, 2);
+    } else {
+      context.fillRect(road.x + road.w / 2 - 1, road.y + 8, 2, road.h - 16);
+    }
+  });
+
+  context.fillStyle = palette.road;
+  context.fillRect(0, 62, 1280, 18);
+  context.fillRect(0, 660, 1280, 18);
+}
+
+function drawBuilding(block, index) {
+  const columns = block.w > 260 ? 4 : 3;
+  const rows = block.h > 150 ? 2 : 1;
+  const gap = 11;
+  const padding = 18;
+  const cellW = (block.w - padding * 2 - gap * (columns - 1)) / columns;
+  const cellH = (block.h - padding * 2 - gap * (rows - 1)) / rows;
+
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const seed = index * 31 + row * 7 + column * 13;
+      const buildingHeight = 18 + pseudoRandom(seed) * 30;
+      const x = block.x + padding + column * (cellW + gap);
+      const y = block.y + padding + row * (cellH + gap);
+      const width = cellW;
+      const height = Math.max(32, cellH - 7);
+
+      context.fillStyle = "rgba(0, 0, 0, 0.25)";
+      roundedRect(x + 4, y + 5, width, height, 5);
+      context.fill();
+
+      const buildingGradient = context.createLinearGradient(x, y, x, y + height);
+      buildingGradient.addColorStop(0, palette.buildingLight);
+      buildingGradient.addColorStop(1, palette.building);
+      context.fillStyle = buildingGradient;
+      roundedRect(x, y, width, height, 5);
+      context.fill();
+
+      context.fillStyle = block.type === "civic"
+        ? "rgba(246, 189, 96, 0.14)"
+        : "rgba(93, 226, 242, 0.10)";
+      roundedRect(x + 5, y + 5, width - 10, 7, 3);
+      context.fill();
+
+      const windowRows = Math.max(2, Math.floor((height - 18) / 13));
+      const windowColumns = Math.max(3, Math.floor((width - 14) / 18));
+      for (let wy = 0; wy < windowRows; wy += 1) {
+        for (let wx = 0; wx < windowColumns; wx += 1) {
+          const lit = pseudoRandom(seed + wy * 11 + wx * 17) > 0.55;
+          context.fillStyle = lit
+            ? "rgba(255, 221, 150, 0.68)"
+            : "rgba(84, 133, 160, 0.22)";
+          context.fillRect(
+            x + 9 + wx * ((width - 18) / windowColumns),
+            y + 19 + wy * 12,
+            4,
+            5
+          );
+        }
+      }
+
+      context.fillStyle = "rgba(93, 226, 242, 0.22)";
+      context.fillRect(x + width - 13, y + 10, 4, buildingHeight);
+    }
+  }
+}
+
+function drawConstructionGrid() {
+  context.save();
+  context.beginPath();
+  context.rect(34, 84, 1212, 588);
+  context.clip();
+
+  context.strokeStyle = palette.grid;
+  context.lineWidth = 1;
+  for (let x = 34; x <= 1246; x += 30) {
+    context.beginPath();
+    context.moveTo(x, 84);
+    context.lineTo(x, 672);
+    context.stroke();
+  }
+  for (let y = 84; y <= 672; y += 30) {
+    context.beginPath();
+    context.moveTo(34, y);
+    context.lineTo(1246, y);
+    context.stroke();
+  }
+  context.restore();
+
+  context.strokeStyle = palette.gridStrong;
+  context.lineWidth = 1;
+  context.strokeRect(34.5, 84.5, 1211, 587);
+}
+
+function drawMetroZones(time) {
+  metroZones.forEach((zone, index) => {
+    const pulse = 0.55 + Math.sin(time * 2.2 + index) * 0.12;
+    context.fillStyle = index === 0 ? "rgba(93, 226, 242, 0.08)" : "rgba(246, 189, 96, 0.07)";
+    roundedRect(zone.x + 8, zone.y + 8, zone.w - 16, zone.h - 16, 12);
+    context.fill();
+
+    context.strokeStyle = zone.accent;
+    context.globalAlpha = pulse;
+    context.lineWidth = 2;
+    context.setLineDash([8, 7]);
+    roundedRect(zone.x + 8, zone.y + 8, zone.w - 16, zone.h - 16, 12);
+    context.stroke();
+    context.setLineDash([]);
+    context.globalAlpha = 1;
+
+    context.fillStyle = zone.accent;
+    context.font = "700 11px system-ui";
+    context.fillText(zone.label, zone.x + 18, zone.y + 28);
+
+    context.font = "600 10px system-ui";
+    context.fillStyle = palette.muted;
+    context.fillText("METRO CONSTRUCTION ZONE", zone.x + 18, zone.y + 44);
+
+    const markerX = zone.x + zone.w - 34;
+    const markerY = zone.y + 32;
+    context.fillStyle = zone.accent;
+    context.beginPath();
+    context.arc(markerX, markerY, 8, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = palette.background;
+    context.beginPath();
+    context.arc(markerX, markerY, 3, 0, Math.PI * 2);
+    context.fill();
+  });
+}
+
+function drawHeader() {
+  context.fillStyle = "rgba(5, 9, 21, 0.88)";
+  context.fillRect(0, 0, game.width, 62);
+
+  context.fillStyle = palette.cyan;
+  context.fillRect(34, 19, 5, 24);
+
+  context.fillStyle = palette.text;
+  context.font = "700 19px system-ui";
+  context.fillText("METRO MANAGER", 54, 37);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 11px system-ui";
+  context.fillText("PHASE 2  /  CITY & CONSTRUCTION GRID", 214, 36);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 11px system-ui";
+  context.fillText("GRID 30m", 1092, 36);
+  context.fillStyle = palette.cyan;
+  context.beginPath();
+  context.arc(1172, 32, 4, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = palette.text;
+  context.fillText("LIVE", 1184, 36);
+}
+
+function drawFooter() {
+  context.fillStyle = "rgba(5, 9, 21, 0.92)";
+  context.fillRect(0, 678, game.width, 42);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText("CITY GRID", 34, 703);
+
+  context.fillStyle = palette.cyan;
+  context.fillRect(102, 698, 18, 3);
+  context.fillStyle = palette.muted;
+  context.fillText("CONSTRUCTION ZONE", 132, 703);
+
+  context.fillStyle = palette.amber;
+  context.fillRect(270, 698, 18, 3);
+  context.fillStyle = palette.muted;
+  context.fillText("PRIORITY ZONE", 300, 703);
+
+  context.textAlign = "right";
+  context.fillStyle = palette.muted;
+  context.fillText("Select a zone to begin metro planning", 1246, 703);
+  context.textAlign = "left";
+}
+
 function update(deltaTime) {
-  // Game state updates are added in later phases.
-  void deltaTime;
+  game.time += deltaTime;
 }
 
 function render() {
   context.clearRect(0, 0, game.width, game.height);
-  context.fillStyle = "#050816";
-  context.fillRect(0, 0, game.width, game.height);
+  drawBackground();
+  drawConstructionGrid();
+  drawRoadNetwork();
+  cityBlocks.forEach(drawBuilding);
+  drawMetroZones(game.time);
+  drawHeader();
+  drawFooter();
 }
 
 function gameLoop(timestamp) {
