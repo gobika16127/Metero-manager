@@ -58,9 +58,53 @@ const stations = [
   { id: "terminal", name: "EAST TERMINAL", x: 907, y: 479, active: false },
 ];
 
+const tracks = [
+  { from: "north-west", to: "central" },
+  { from: "central", to: "city-center" },
+];
+
+const validTrackPairs = new Set([
+  "central:north-west",
+  "central:east",
+  "city-center:west",
+  "city-center:terminal",
+  "north-west:west",
+  "central:city-center",
+  "east:terminal",
+]);
+
 const stationInteraction = {
   hoverId: null,
+  selectedId: null,
+  message: "Select an active station, then another station to build a track.",
+  messageUntil: 0,
 };
+
+function stationById(id) {
+  return stations.find((station) => station.id === id);
+}
+
+function trackKey(fromId, toId) {
+  return [fromId, toId].sort().join(":");
+}
+
+function hasTrack(fromId, toId) {
+  return tracks.some((track) => trackKey(track.from, track.to) === trackKey(fromId, toId));
+}
+
+function isValidTrack(fromId, toId) {
+  const from = stationById(fromId);
+  const to = stationById(toId);
+  return Boolean(
+    from &&
+    to &&
+    from.active &&
+    to.active &&
+    fromId !== toId &&
+    validTrackPairs.has(trackKey(fromId, toId)) &&
+    !hasTrack(fromId, toId)
+  );
+}
 
 function resizeCanvas() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -263,13 +307,71 @@ function drawMetroZones(time) {
   });
 }
 
+function drawTracks(time) {
+  tracks.forEach((track) => {
+    const from = stationById(track.from);
+    const to = stationById(track.to);
+    if (!from || !to) return;
+
+    context.save();
+    context.lineCap = "round";
+    context.lineJoin = "round";
+
+    context.strokeStyle = "rgba(93, 226, 242, 0.22)";
+    context.lineWidth = 12;
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+    context.stroke();
+
+    context.strokeStyle = palette.buildingDark;
+    context.lineWidth = 7;
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+    context.stroke();
+
+    context.strokeStyle = palette.cyan;
+    context.lineWidth = 3;
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.lineTo(to.x, to.y);
+    context.stroke();
+
+    const segmentLength = Math.hypot(to.x - from.x, to.y - from.y);
+    const offset = (time * 34) % 24;
+    const steps = Math.max(1, Math.floor(segmentLength / 24));
+    context.fillStyle = "rgba(216, 237, 245, 0.7)";
+    for (let step = 0; step <= steps; step += 1) {
+      const progress = (step * 24 + offset) / segmentLength;
+      if (progress > 1) continue;
+      const x = from.x + (to.x - from.x) * progress;
+      const y = from.y + (to.y - from.y) * progress;
+      context.beginPath();
+      context.arc(x, y, 1.5, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.restore();
+  });
+}
+
 function drawStation(station, time) {
   const size = 28;
   const hover = stationInteraction.hoverId === station.id;
+  const selected = stationInteraction.selectedId === station.id;
   const accent = station.active ? palette.cyan : palette.amber;
   const pulse = 0.65 + Math.sin(time * 3 + station.x * 0.02) * 0.18;
 
   context.save();
+  if (selected) {
+    context.strokeStyle = palette.text;
+    context.lineWidth = 2;
+    context.setLineDash([3, 3]);
+    context.beginPath();
+    context.arc(station.x, station.y, size + 12, 0, Math.PI * 2);
+    context.stroke();
+    context.setLineDash([]);
+  }
   context.globalAlpha = station.active ? pulse : 0.72;
   context.strokeStyle = accent;
   context.lineWidth = hover ? 3 : 2;
@@ -327,6 +429,18 @@ function drawStations(time) {
   stations.forEach((station) => drawStation(station, time));
 }
 
+function drawTrackStatus() {
+  context.fillStyle = "rgba(5, 9, 21, 0.82)";
+  roundedRect(34, 70, 470, 30, 8);
+  context.fill();
+
+  context.fillStyle = palette.cyan;
+  context.fillRect(46, 80, 5, 10);
+  context.fillStyle = palette.text;
+  context.font = "600 11px system-ui";
+  context.fillText(stationInteraction.message, 62, 89);
+}
+
 function drawHeader() {
   context.fillStyle = "rgba(5, 9, 21, 0.88)";
   context.fillRect(0, 0, game.width, 62);
@@ -340,7 +454,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 3  /  METRO STATION CREATION", 214, 36);
+  context.fillText("PHASE 4  /  METRO TRACK CONSTRUCTION", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -385,9 +499,14 @@ function drawFooter() {
   context.fillStyle = palette.muted;
   context.fillText("INACTIVE / PLACE", 561, 703);
 
+  context.fillStyle = palette.cyan;
+  context.fillRect(674, 698, 18, 3);
+  context.fillStyle = palette.muted;
+  context.fillText("METRO TRACK", 704, 703);
+
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Click an inactive station point to place it", 1246, 703);
+  context.fillText("Select 2 active stations to connect", 1246, 703);
   context.textAlign = "left";
 }
 
@@ -402,7 +521,9 @@ function render() {
   drawRoadNetwork();
   cityBlocks.forEach(drawBuilding);
   drawMetroZones(game.time);
+  drawTracks(game.time);
   drawStations(game.time);
+  drawTrackStatus();
   drawHeader();
   drawFooter();
 }
@@ -424,7 +545,7 @@ function stationAt(point) {
 canvas.addEventListener("pointermove", (event) => {
   const station = stationAt(canvasPoint(event));
   stationInteraction.hoverId = station ? station.id : null;
-  canvas.style.cursor = station && !station.active ? "pointer" : "default";
+  canvas.style.cursor = station ? "pointer" : "default";
 });
 
 canvas.addEventListener("pointerleave", () => {
@@ -434,9 +555,46 @@ canvas.addEventListener("pointerleave", () => {
 
 canvas.addEventListener("pointerdown", (event) => {
   const station = stationAt(canvasPoint(event));
-  if (station && !station.active) {
-    station.active = true;
+  if (!station) {
+    stationInteraction.selectedId = null;
+    stationInteraction.message = "Selection cleared.";
+    stationInteraction.messageUntil = game.time + 2;
+    return;
   }
+
+  if (!station.active) {
+    station.active = true;
+    stationInteraction.selectedId = null;
+    stationInteraction.message = `${station.name} placed. Select it to connect a track.`;
+    stationInteraction.messageUntil = game.time + 3;
+    return;
+  }
+
+  if (!stationInteraction.selectedId) {
+    stationInteraction.selectedId = station.id;
+    stationInteraction.message = `${station.name} selected. Choose an adjacent active station.`;
+    stationInteraction.messageUntil = game.time + 4;
+    return;
+  }
+
+  if (stationInteraction.selectedId === station.id) {
+    stationInteraction.message = "Choose a different station to create a connection.";
+    stationInteraction.messageUntil = game.time + 3;
+    return;
+  }
+
+  const fromId = stationInteraction.selectedId;
+  const toId = station.id;
+  if (hasTrack(fromId, toId)) {
+    stationInteraction.message = "Track already exists between these stations.";
+  } else if (!isValidTrack(fromId, toId)) {
+    stationInteraction.message = "Invalid connection. Use two adjacent active stations.";
+  } else {
+    tracks.push({ from: fromId, to: toId });
+    stationInteraction.message = `Track built: ${stationById(fromId).name} - ${station.name}.`;
+  }
+  stationInteraction.messageUntil = game.time + 3;
+  stationInteraction.selectedId = null;
 });
 
 function gameLoop(timestamp) {
