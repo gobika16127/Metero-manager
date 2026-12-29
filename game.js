@@ -80,6 +80,13 @@ const stationInteraction = {
   messageUntil: 0,
 };
 
+const constructionResources = {
+  budget: 120,
+  stationCost: 25,
+  trackCost: 20,
+  spent: 0,
+};
+
 const passengerSystem = {
   nextPassengerId: 1,
   nextSpawnAt: 1,
@@ -158,6 +165,10 @@ function isValidTrack(fromId, toId) {
     validTrackPairs.has(trackKey(fromId, toId)) &&
     !hasTrack(fromId, toId)
   );
+}
+
+function remainingResources() {
+  return constructionResources.budget - constructionResources.spent;
 }
 
 function findTrackRoute(fromId, toId) {
@@ -817,6 +828,36 @@ function drawPassengerStatus() {
   context.fillText(`PEAK ${passengerSystem.congestionPeak} / ${peakLevel.name}`, 194, 653);
 }
 
+function drawResourceStatus() {
+  const remaining = remainingResources();
+  const resourceColor = remaining < constructionResources.trackCost
+    ? "#ff5268"
+    : palette.amber;
+
+  context.fillStyle = "rgba(5, 9, 21, 0.88)";
+  roundedRect(1006, 70, 240, 54, 8);
+  context.fill();
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText("CONSTRUCTION RESOURCE", 1020, 89);
+
+  context.fillStyle = resourceColor;
+  context.font = "700 18px system-ui";
+  context.fillText(String(remaining), 1020, 112);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 10px system-ui";
+  context.fillText(`/ ${constructionResources.budget}  REMAINING`, 1060, 112);
+
+  context.fillStyle = "rgba(93, 226, 242, 0.16)";
+  roundedRect(1020, 116, 210, 4, 2);
+  context.fill();
+  context.fillStyle = resourceColor;
+  roundedRect(1020, 116, 210 * Math.max(0, remaining / constructionResources.budget), 4, 2);
+  context.fill();
+}
+
 function drawTrackStatus() {
   context.fillStyle = "rgba(5, 9, 21, 0.82)";
   roundedRect(34, 70, 470, 30, 8);
@@ -842,7 +883,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 7  /  CONGESTION MANAGEMENT", 214, 36);
+  context.fillText("PHASE 8  /  RESOURCE MANAGEMENT", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -911,9 +952,14 @@ function drawFooter() {
   context.fillStyle = palette.muted;
   context.fillText("CONGESTION", 1026, 703);
 
+  context.fillStyle = palette.amber;
+  context.fillRect(1124, 698, 18, 3);
+  context.fillStyle = palette.muted;
+  context.fillText("BUDGET", 1152, 703);
+
   context.textAlign = "right";
   context.fillStyle = palette.muted;
-  context.fillText("Queue size raises station congestion warnings", 1246, 703);
+  context.fillText("Station 25 / Track 20", 1246, 703);
   context.textAlign = "left";
 }
 
@@ -935,6 +981,7 @@ function render() {
   drawTrains(game.time);
   drawPassengerStatus();
   drawTrackStatus();
+  drawResourceStatus();
   drawHeader();
   drawFooter();
 }
@@ -974,9 +1021,15 @@ canvas.addEventListener("pointerdown", (event) => {
   }
 
   if (!station.active) {
+    if (remainingResources() < constructionResources.stationCost) {
+      stationInteraction.message = "Insufficient resources to place a station.";
+      stationInteraction.messageUntil = game.time + 3;
+      return;
+    }
     station.active = true;
+    constructionResources.spent += constructionResources.stationCost;
     stationInteraction.selectedId = null;
-    stationInteraction.message = `${station.name} placed. Select it to connect a track.`;
+    stationInteraction.message = `${station.name} placed (-${constructionResources.stationCost} resources).`;
     stationInteraction.messageUntil = game.time + 3;
     return;
   }
@@ -1000,9 +1053,12 @@ canvas.addEventListener("pointerdown", (event) => {
     stationInteraction.message = "Track already exists between these stations.";
   } else if (!isValidTrack(fromId, toId)) {
     stationInteraction.message = "Invalid connection. Use two adjacent active stations.";
+  } else if (remainingResources() < constructionResources.trackCost) {
+    stationInteraction.message = "Insufficient resources to build this track.";
   } else {
     tracks.push({ from: fromId, to: toId });
-    stationInteraction.message = `Track built: ${stationById(fromId).name} - ${station.name}.`;
+    constructionResources.spent += constructionResources.trackCost;
+    stationInteraction.message = `Track built (-${constructionResources.trackCost} resources): ${stationById(fromId).name} - ${station.name}.`;
   }
   stationInteraction.messageUntil = game.time + 3;
   stationInteraction.selectedId = null;
