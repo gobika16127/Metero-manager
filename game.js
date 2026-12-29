@@ -81,7 +81,16 @@ const starterLevel = {
   stationGoal: 1,
   trackGoal: 1,
   passengerGoal: 5,
+  targetScore: 80,
+  congestionLimit: 12,
+  timeLimit: 180,
   initialMessage: "Starter objective: place EAST PARK, connect it to CENTRAL, then transport 5 passengers.",
+};
+
+const levelState = {
+  status: "playing",
+  reason: "",
+  endedAt: null,
 };
 
 const tutorial = {
@@ -274,6 +283,37 @@ function updateTutorial() {
     tutorial.steps[tutorial.step].condition()
   ) {
     tutorial.step += 1;
+  }
+}
+
+function completeLevelIfNeeded() {
+  if (levelState.status !== "playing") return;
+
+  const eastPlaced = stations.find((station) => station.id === "east").active;
+  const eastConnected = tracks.some((track) => (
+    trackKey(track.from, track.to) === "central:east"
+  ));
+  const targetReached =
+    eastPlaced &&
+    eastConnected &&
+    passengerSystem.transported >= starterLevel.passengerGoal &&
+    performance.score >= starterLevel.targetScore;
+
+  if (targetReached) {
+    levelState.status = "won";
+    levelState.reason = "Starter objectives completed.";
+    levelState.endedAt = game.time;
+    stationInteraction.message = "LEVEL COMPLETE - Starter line operational.";
+  } else if (passengerSystem.congestionPeak >= starterLevel.congestionLimit) {
+    levelState.status = "lost";
+    levelState.reason = `Congestion reached ${starterLevel.congestionLimit}.`;
+    levelState.endedAt = game.time;
+    stationInteraction.message = "LEVEL FAILED - Station congestion limit exceeded.";
+  } else if (game.time >= starterLevel.timeLimit) {
+    levelState.status = "lost";
+    levelState.reason = "The mission timer expired.";
+    levelState.endedAt = game.time;
+    stationInteraction.message = "LEVEL FAILED - Time limit expired.";
   }
 }
 
@@ -1129,6 +1169,39 @@ function drawTutorial() {
   context.textAlign = "left";
 }
 
+function drawLevelEnd() {
+  if (levelState.status === "playing") return;
+
+  const won = levelState.status === "won";
+  const accent = won ? palette.cyan : "#ff5268";
+  context.fillStyle = "rgba(5, 9, 21, 0.86)";
+  context.fillRect(0, 62, game.width, game.height - 104);
+
+  context.fillStyle = "rgba(5, 9, 21, 0.96)";
+  roundedRect(420, 236, 440, 190, 16);
+  context.fill();
+  context.strokeStyle = accent;
+  context.lineWidth = 3;
+  roundedRect(421.5, 237.5, 437, 187, 16);
+  context.stroke();
+
+  context.textAlign = "center";
+  context.fillStyle = accent;
+  context.font = "700 28px system-ui";
+  context.fillText(won ? "LEVEL COMPLETE" : "LEVEL FAILED", 640, 286);
+  context.fillStyle = palette.text;
+  context.font = "700 14px system-ui";
+  context.fillText(levelState.reason, 640, 318);
+
+  context.fillStyle = palette.muted;
+  context.font = "600 11px system-ui";
+  context.fillText(`Passengers transported: ${passengerSystem.transported}`, 640, 348);
+  context.fillText(`Final score: ${performance.score}`, 640, 368);
+  context.fillText(`Peak congestion: ${passengerSystem.congestionPeak}`, 640, 388);
+  context.fillText(won ? "Click to restart" : "Click to try again", 640, 414);
+  context.textAlign = "left";
+}
+
 function peakCongestionColor() {
   const peak = passengerSystem.congestionPeak;
   if (peak >= congestionLevels[3].threshold) return "#ff5268";
@@ -1162,7 +1235,7 @@ function drawHeader() {
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
-  context.fillText("PHASE 12  /  LEVEL 1 TUTORIAL", 214, 36);
+  context.fillText("PHASE 13  /  LEVEL 1 CONDITIONS", 214, 36);
 
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
@@ -1253,6 +1326,7 @@ function update(deltaTime) {
   game.time += deltaTime;
   updatePassengerSystem(deltaTime);
   updateTutorial();
+  completeLevelIfNeeded();
 }
 
 function render() {
@@ -1273,6 +1347,7 @@ function render() {
   drawHudOverview();
   drawStarterObjectives();
   drawTutorial();
+  drawLevelEnd();
   drawHeader();
   drawFooter();
 }
@@ -1304,6 +1379,10 @@ canvas.addEventListener("pointerleave", () => {
 
 canvas.addEventListener("pointerdown", (event) => {
   const point = canvasPoint(event);
+  if (levelState.status !== "playing") {
+    window.location.reload();
+    return;
+  }
   if (
     !tutorial.dismissed &&
     point.x >= 944 &&
