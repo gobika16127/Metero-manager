@@ -55,18 +55,18 @@ const levelNumber = new URLSearchParams(window.location.search).get("level") ===
 const starterStations = [
   { id: "north-west", name: "NORTH GATE", x: 329, y: 261, active: true },
   { id: "central", name: "CENTRAL", x: 615, y: 261, active: true },
-  { id: "east", name: "EAST PARK", x: 907, y: 261, active: false },
+  { id: "east", name: "EAST PARK", x: 540, y: 320, active: false },
   { id: "city-center", name: "CITY CENTER", x: 615, y: 479, active: true },
 ];
 
 const advancedStations = [
   { id: "north-west", name: "NORTH GATE", x: 329, y: 261, active: true },
   { id: "central", name: "CENTRAL", x: 615, y: 261, active: true },
-  { id: "east", name: "EAST PARK", x: 907, y: 261, active: false },
-  { id: "west", name: "WEST HUB", x: 329, y: 479, active: false },
+  { id: "east", name: "EAST PARK", x: 540, y: 320, active: false },
+  { id: "west", name: "WEST HUB", x: 690, y: 540, active: false },
   { id: "city-center", name: "CITY CENTER", x: 615, y: 479, active: true },
-  { id: "terminal", name: "EAST TERMINAL", x: 907, y: 479, active: false },
-  { id: "harbor", name: "HARBOR", x: 907, y: 621, active: false },
+  { id: "terminal", name: "EAST TERMINAL", x: 800, y: 520, active: false },
+  { id: "harbor", name: "HARBOR", x: 800, y: 620, active: false },
 ];
 
 const stations = levelNumber === 2 ? advancedStations : starterStations;
@@ -120,7 +120,7 @@ const starterLevel = {
   stationGoal: 1,
   trackGoal: 1,
   passengerGoal: 5,
-  targetScore: 80,
+  targetScore: 60,
   congestionLimit: 12,
   timeLimit: 180,
   initialMessage: "Starter objective: place EAST PARK, connect it to CENTRAL, then transport 5 passengers.",
@@ -132,7 +132,7 @@ const advancedLevel = {
   stationGoal: 2,
   trackGoal: 2,
   passengerGoal: 16,
-  targetScore: 240,
+  targetScore: 180,
   congestionLimit: 14,
   timeLimit: 240,
   stationCapacity: levelNumber === 2 ? 8 : 6,
@@ -207,13 +207,18 @@ const resourceCapStatus = {
   lastCapWarningAt: -10,
 };
 
+const environmentalUpkeep = {
+  rain: 0,
+  rushHour: 0,
+  maintenance: 0,
+};
+
 const constructionResources = {
   budget: 120,
   hardCap: 120,
   stationCost: 25,
   trackCost: 20,
   spent: 0,
-  lastSwitchUpkeepAt: 0,
 };
 
 const performance = {
@@ -460,28 +465,22 @@ function spendResources(amount, reason) {
 
 function updateEnvironmentalResourceCosts() {
   if (levelNumber !== 2) return;
-  if (game.time - constructionResources.lastSwitchUpkeepAt < 12) return;
 
-  const activeSwitches = Object.keys(environmentalSwitches).filter(
-    (key) => environmentalSwitches[key]
-  );
-  const upkeep = activeSwitches.reduce((total, key) => (
-    total + environmentalRules[key].upkeepCost
-  ), 0);
+  Object.keys(environmentalSwitches).forEach((key) => {
+    if (!environmentalSwitches[key]) return;
+    const rule = environmentalRules[key];
+    if (game.time - environmentalUpkeep[key] < rule.upkeepInterval) return;
 
-  if (upkeep > 0) {
-    if (upkeep <= remainingResources()) {
-      spendResources(upkeep);
+    if (rule.upkeepCost <= remainingResources()) {
+      spendResources(rule.upkeepCost);
     } else {
-      Object.keys(environmentalSwitches).forEach((key) => {
-        environmentalSwitches[key] = false;
-      });
-      stationInteraction.message = "Resource cap reached; environmental switches disabled.";
+      environmentalSwitches[key] = false;
+      stationInteraction.message = `Resource cap reached; ${rule.label} disabled.`;
       stationInteraction.messageUntil = game.time + 3;
     }
-  }
+    environmentalUpkeep[key] = game.time;
+  });
   resourceCapStatus.strict = remainingResources() <= constructionResources.hardCap;
-  constructionResources.lastSwitchUpkeepAt = game.time;
 }
 
 function findTrackRoute(fromId, toId) {
@@ -1738,9 +1737,9 @@ function drawHeader() {
   context.font = "600 11px system-ui";
   context.fillText(
     levelState.status === "menu"
-      ? "PHASE 19  /  VISUAL & AUDIO"
+      ? "PHASE 20  /  FINAL DELIVERY"
       : levelNumber === 2
-        ? "PHASE 19  /  VISUAL & AUDIO"
+        ? "PHASE 20  /  FINAL DELIVERY"
         : "PHASE 13  /  LEVEL 1 CONDITIONS",
     214,
     36
