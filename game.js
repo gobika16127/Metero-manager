@@ -106,6 +106,8 @@ const validTrackPairs = levelNumber === 2 ? advancedTrackPairs : starterTrackPai
 const stationInteraction = {
   hoverId: null,
   selectedId: null,
+  invalidPlacementId: null,
+  invalidUntil: 0,
   message: levelNumber === 2
     ? "Level 2: Expand the network and manage higher passenger demand."
     : "Starter objective: place EAST PARK, connect it to CENTRAL, then transport 5 passengers.",
@@ -306,6 +308,64 @@ function isValidTrack(fromId, toId) {
 
 function remainingResources() {
   return constructionResources.budget - constructionResources.spent;
+}
+
+function pointInMetroZone(point) {
+  return metroZones.some((zone) => (
+    point.x >= zone.x &&
+    point.x <= zone.x + zone.w &&
+    point.y >= zone.y &&
+    point.y <= zone.y + zone.h
+  ));
+}
+
+function stationCollides(point, radius = 38) {
+  return stations.some((station) => (
+    station.active &&
+    Math.hypot(point.x - station.x, point.y - station.y) < radius * 2
+  ));
+}
+
+function trackSegmentIntersectsStation(fromId, toId) {
+  const from = stationById(fromId);
+  const to = stationById(toId);
+  if (!from || !to) return true;
+
+  return stations.some((station) => {
+    if (station.id === fromId || station.id === toId) return false;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared === 0) return true;
+    const t = Math.max(
+      0,
+      Math.min(
+        1,
+        ((station.x - from.x) * dx + (station.y - from.y) * dy) / lengthSquared
+      )
+    );
+    const nearestX = from.x + t * dx;
+    const nearestY = from.y + t * dy;
+    return Math.hypot(station.x - nearestX, station.y - nearestY) < 28;
+  });
+}
+
+function trainAt(point) {
+  return passengerSystem.trains.some((train) => {
+    let x;
+    let y;
+    if (train.travelFrom && train.travelTo) {
+      const from = stationById(train.travelFrom);
+      const to = stationById(train.travelTo);
+      x = from.x + (to.x - from.x) * train.progress;
+      y = from.y + (to.y - from.y) * train.progress;
+    } else {
+      const station = stationById(train.stationId);
+      x = station.x;
+      y = station.y;
+    }
+    return Math.hypot(point.x - x, point.y - y) <= 34;
+  });
 }
 
 function spendResources(amount, reason) {
@@ -901,6 +961,13 @@ function drawStation(station, time) {
   const queueLength = passengerSystem.waiting[station.id].length;
 
   context.save();
+  if (stationInteraction.invalidPlacementId === station.id) {
+    context.strokeStyle = "#ff294e";
+    context.lineWidth = 4;
+    context.beginPath();
+    context.arc(station.x, station.y, size + 16, 0, Math.PI * 2);
+    context.stroke();
+  }
   if (selected) {
     context.strokeStyle = palette.text;
     context.lineWidth = 2;
@@ -1103,6 +1170,12 @@ function drawTrains(time) {
       0,
       -29
     );
+
+    if (train.state === "stopped") {
+      context.fillStyle = palette.cyan;
+      context.font = "700 8px system-ui";
+      context.fillText("INTERACT", 0, 31);
+    }
     context.restore();
   });
 }
@@ -1519,7 +1592,7 @@ function drawHeader() {
   context.font = "600 11px system-ui";
   context.fillText(
     levelNumber === 2
-      ? "PHASE 16  /  ADVANCED CONGESTION"
+      ? "PHASE 17  /  COLLISION & INTERACTION"
       : "PHASE 13  /  LEVEL 1 CONDITIONS",
     214,
     36
@@ -1553,6 +1626,11 @@ function drawFooter() {
   context.fillRect(102, 698, 18, 3);
   context.fillStyle = palette.muted;
   context.fillText("CONSTRUCTION ZONE", 132, 703);
+
+  context.fillStyle = "#ff294e";
+  context.fillRect(250, 698, 18, 3);
+  context.fillStyle = palette.muted;
+  context.fillText("INVALID COLLISION", 278, 703);
 
   context.fillStyle = palette.amber;
   context.fillRect(270, 698, 18, 3);
@@ -1620,6 +1698,12 @@ function update(deltaTime) {
   updatePassengerSystem(deltaTime);
   updateTutorial();
   completeLevelIfNeeded();
+  if (
+    stationInteraction.invalidPlacementId &&
+    game.time >= stationInteraction.invalidUntil
+  ) {
+    stationInteraction.invalidPlacementId = null;
+  }
 }
 
 function render() {
@@ -1660,10 +1744,18 @@ function stationAt(point) {
   ));
 }
 
+function isConstructionPlacementValid(station) {
+  const point = { x: station.x, y: station.y };
+  if (trainAt(point)) return false;
+  if (stationCollides(point, 38)) return false;
+  return pointInMetroZone(point);
+}
+
 canvas.addEventListener("pointermove", (event) => {
-  const station = stationAt(canvasPoint(event));
+  const point = canvasPoint(event);
+  const station = stationAt(point);
   stationInteraction.hoverId = station ? station.id : null;
-  canvas.style.cursor = station ? "pointer" : "default";
+  canvas.style.cursor = station || trainAt(point) ? "pointer" : "default";
 });
 
 canvas.addEventListener("pointerleave", () => {
@@ -1716,13 +1808,26 @@ canvas.addEventListener("pointerdown", (event) => {
 
   const station = stationAt(point);
   if (!station) {
+    if (trainAt(point)) {
+      stationInteraction.message = "Train selected. Wait for a station stop to interact.";
+      stationInteraction.messageUntil = game.time + 2;
+    }
     stationInteraction.selectedId = null;
-    stationInteraction.message = "Selection cleared.";
-    stationInteraction.messageUntil = game.time + 2;
+    if (!trainAt(point)) {
+      stationInteraction.message = "Selection cleared.";
+      stationInteraction.messageUntil = game.time + 2;
+    }
     return;
   }
 
   if (!station.active) {
+    if (!isConstructionPlacementValid(station)) {
+      stationInteraction.invalidPlacementId = station.id;
+      stationInteraction.invalidUntil = game.time + 2;
+      stationInteraction.message = "Invalid placement: avoid trains, occupied cells, and construction boundaries.";
+      stationInteraction.messageUntil = game.time + 3;
+      return;
+    }
     if (remainingResources() < constructionResources.stationCost) {
       stationInteraction.message = "Insufficient resources to place a station.";
       stationInteraction.messageUntil = game.time + 3;
@@ -1755,6 +1860,8 @@ canvas.addEventListener("pointerdown", (event) => {
     stationInteraction.message = "Track already exists between these stations.";
   } else if (!isValidTrack(fromId, toId)) {
     stationInteraction.message = "Invalid connection. Use two adjacent active stations.";
+  } else if (trackSegmentIntersectsStation(fromId, toId)) {
+    stationInteraction.message = "Invalid track placement: route crosses a station.";
   } else if (remainingResources() < constructionResources.trackCost) {
     stationInteraction.message = "Insufficient resources to build this track.";
   } else {
