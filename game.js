@@ -254,6 +254,13 @@ const passengerSystem = {
   ],
 };
 
+const visualEffects = {
+  particles: [],
+  audioContext: null,
+  soundEnabled: true,
+  lastSoundAt: 0,
+};
+
 const congestionLevels = [
   { name: "NORMAL", threshold: 0, color: palette.cyan },
   { name: "BUSY", threshold: 4, color: palette.amber },
@@ -282,6 +289,70 @@ function updateCongestion() {
 
 function stationById(id) {
   return stations.find((station) => station.id === id);
+}
+
+function playUiSound(frequency = 440, duration = 0.08, volume = 0.025) {
+  if (!visualEffects.soundEnabled) return;
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    if (!visualEffects.audioContext) visualEffects.audioContext = new AudioContext();
+    const oscillator = visualEffects.audioContext.createOscillator();
+    const gain = visualEffects.audioContext.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(volume, visualEffects.audioContext.currentTime);
+    gain.gain.exponentialRampToValueAtTime(
+      0.0001,
+      visualEffects.audioContext.currentTime + duration
+    );
+    oscillator.connect(gain);
+    gain.connect(visualEffects.audioContext.destination);
+    oscillator.start();
+    oscillator.stop(visualEffects.audioContext.currentTime + duration);
+  } catch (error) {
+    visualEffects.soundEnabled = false;
+  }
+}
+
+function emitParticles(x, y, color, count = 8) {
+  for (let index = 0; index < count; index += 1) {
+    const angle = (Math.PI * 2 * index) / count + Math.random() * 0.35;
+    const speed = 18 + Math.random() * 34;
+    visualEffects.particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 0.7,
+      color,
+    });
+  }
+  if (visualEffects.particles.length > 160) {
+    visualEffects.particles.splice(0, visualEffects.particles.length - 160);
+  }
+}
+
+function updateVisualEffects(deltaTime) {
+  visualEffects.particles = visualEffects.particles.filter((particle) => {
+    particle.x += particle.vx * deltaTime;
+    particle.y += particle.vy * deltaTime;
+    particle.vy += 18 * deltaTime;
+    particle.life -= deltaTime;
+    return particle.life > 0;
+  });
+}
+
+function drawVisualEffects() {
+  visualEffects.particles.forEach((particle) => {
+    context.save();
+    context.globalAlpha = Math.max(0, particle.life / 0.7);
+    context.fillStyle = particle.color;
+    context.beginPath();
+    context.arc(particle.x, particle.y, 2.2, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+  });
 }
 
 function trackKey(fromId, toId) {
@@ -559,6 +630,11 @@ function boardPassengers(train) {
   passengerSystem.waiting[train.stationId] = queue.filter(
     (passenger) => !boardedIds.has(passenger.id)
   );
+  if (boardedIds.size > 0) {
+    const station = stationById(train.stationId);
+    emitParticles(station.x, station.y, palette.amber, boardedIds.size * 2);
+    playUiSound(380, 0.07, 0.014);
+  }
 }
 
 function prepareTrainDeparture(train) {
@@ -596,6 +672,13 @@ function offboardPassengers(train) {
     if (passenger.destinationId === train.stationId) {
       passengerSystem.transported += 1;
       performance.passengerPoints += 10;
+      emitParticles(
+        stationById(train.stationId).x,
+        stationById(train.stationId).y,
+        palette.cyan,
+        10
+      );
+      playUiSound(620, 0.09, 0.018);
     } else {
       remaining.push(passenger);
     }
@@ -702,8 +785,11 @@ function resizeCanvas() {
   const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   const rect = canvas.getBoundingClientRect();
 
-  canvas.width = Math.round(rect.width * pixelRatio);
-  canvas.height = Math.round(rect.height * pixelRatio);
+  const targetWidth = Math.round(rect.width * pixelRatio);
+  const targetHeight = Math.round(rect.height * pixelRatio);
+  if (canvas.width === targetWidth && canvas.height === targetHeight) return;
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
 
   context.setTransform(
     canvas.width / game.width,
@@ -1097,7 +1183,8 @@ function drawPassengerQueues() {
       const destination = stationById(passenger.destinationId);
       context.fillStyle = destination && destination.active ? palette.amber : palette.muted;
       context.beginPath();
-      context.arc(station.x + 43 + index * 8, station.y - 5, 2.8, 0, Math.PI * 2);
+      const drift = Math.sin(game.time * 4 + index) * 1.2;
+      context.arc(station.x + 43 + index * 8, station.y - 5 + drift, 2.8, 0, Math.PI * 2);
       context.fill();
     }
     context.restore();
@@ -1121,6 +1208,8 @@ function drawTrains(time) {
 
     context.save();
     context.translate(x, y);
+    const bob = train.state === "moving" ? Math.sin(time * 12) * 1.2 : 0;
+    context.translate(0, bob);
     if (train.state === "moving") {
       context.shadowColor = palette.cyan;
       context.shadowBlur = 14;
@@ -1262,6 +1351,12 @@ function drawResourceStatus() {
   context.fillStyle = resourceColor;
   roundedRect(1020, 136, 210 * Math.max(0, remaining / constructionResources.hardCap), 4, 2);
   context.fill();
+
+  if (remaining < constructionResources.trackCost) {
+    context.fillStyle = "rgba(255, 82, 104, 0.16)";
+    roundedRect(1006, 70, 240, 74, 8);
+    context.fill();
+  }
 }
 
 function drawPerformanceStatus() {
@@ -1643,9 +1738,9 @@ function drawHeader() {
   context.font = "600 11px system-ui";
   context.fillText(
     levelState.status === "menu"
-      ? "PHASE 18  /  GAME STATES"
+      ? "PHASE 19  /  VISUAL & AUDIO"
       : levelNumber === 2
-        ? "PHASE 17  /  COLLISION & INTERACTION"
+        ? "PHASE 19  /  VISUAL & AUDIO"
         : "PHASE 13  /  LEVEL 1 CONDITIONS",
     214,
     36
@@ -1748,7 +1843,11 @@ function drawFooter() {
 
 function update(deltaTime) {
   game.time += deltaTime;
-  if (levelState.status === "menu") return;
+  if (levelState.status === "menu") {
+    updateVisualEffects(deltaTime);
+    return;
+  }
+  updateVisualEffects(deltaTime);
   updatePassengerSystem(deltaTime);
   updateTutorial();
   completeLevelIfNeeded();
@@ -1771,6 +1870,7 @@ function render() {
   drawStations(game.time);
   drawPassengerQueues();
   drawTrains(game.time);
+  drawVisualEffects();
   drawPassengerStatus();
   drawTrackStatus();
   drawResourceStatus();
@@ -1825,6 +1925,7 @@ canvas.addEventListener("pointerleave", () => {
 
 canvas.addEventListener("pointerdown", (event) => {
   const point = canvasPoint(event);
+  playUiSound(520, 0.045, 0.012);
   if (levelState.status === "menu") {
     if (point.x >= 430 && point.x <= 850 && point.y >= 268 && point.y <= 326) {
       levelState.status = "playing";
