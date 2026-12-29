@@ -143,7 +143,7 @@ const advancedLevel = {
 const activeLevel = levelNumber === 2 ? advancedLevel : starterLevel;
 
 const levelState = {
-  status: "playing",
+  status: "menu",
   reason: "",
   endedAt: null,
 };
@@ -533,6 +533,15 @@ function completeLevelIfNeeded() {
     levelState.endedAt = game.time;
     stationInteraction.message = "LEVEL FAILED - Time limit expired.";
   }
+}
+
+function startLevel(level) {
+  const targetUrl = level === 2 ? "?level=2" : "?level=1";
+  window.location.search = targetUrl;
+}
+
+function restartCurrentLevel() {
+  window.location.reload();
 }
 
 function boardPassengers(train) {
@@ -1489,8 +1498,8 @@ function drawLevelEnd() {
     won && levelNumber === 1
       ? "Click to enter Level 2"
       : won
-        ? "Level 2 complete - Click to restart"
-        : "Click to try again",
+        ? "Level 2 complete - Click to replay"
+        : "Click to restart",
     640,
     414
   );
@@ -1553,6 +1562,48 @@ function drawEnvironmentalSwitches() {
   }
 }
 
+function drawMainMenu() {
+  if (levelState.status !== "menu") return;
+
+  context.fillStyle = "rgba(5, 9, 21, 0.94)";
+  context.fillRect(0, 0, game.width, game.height);
+
+  context.fillStyle = palette.cyan;
+  context.fillRect(498, 136, 284, 4);
+  context.textAlign = "center";
+  context.fillStyle = palette.text;
+  context.font = "700 34px system-ui";
+  context.fillText("METRO MANAGER", 640, 188);
+  context.fillStyle = palette.muted;
+  context.font = "600 12px system-ui";
+  context.fillText("BUILD. CONNECT. TRANSPORT.", 640, 214);
+
+  const menuItems = [
+    { label: "START LEVEL 1", detail: "Starter Line", y: 268, level: 1, color: palette.cyan },
+    { label: "START LEVEL 2", detail: "Expanded Network", y: 346, level: 2, color: palette.amber },
+  ];
+
+  menuItems.forEach((item) => {
+    context.fillStyle = "rgba(13, 26, 45, 0.96)";
+    context.strokeStyle = item.color;
+    context.lineWidth = 2;
+    roundedRect(430, item.y, 420, 58, 10);
+    context.fill();
+    context.stroke();
+    context.fillStyle = item.color;
+    context.font = "700 15px system-ui";
+    context.fillText(item.label, 640, item.y + 24);
+    context.fillStyle = palette.muted;
+    context.font = "600 10px system-ui";
+    context.fillText(item.detail, 640, item.y + 43);
+  });
+
+  context.fillStyle = palette.muted;
+  context.font = "600 11px system-ui";
+  context.fillText("Select a stage to begin", 640, 438);
+  context.textAlign = "left";
+}
+
 function peakCongestionColor() {
   const peak = passengerSystem.congestionPeak;
   if (peak >= congestionLevels[3].threshold) return "#ff5268";
@@ -1591,9 +1642,11 @@ function drawHeader() {
   context.fillStyle = palette.muted;
   context.font = "600 11px system-ui";
   context.fillText(
-    levelNumber === 2
-      ? "PHASE 17  /  COLLISION & INTERACTION"
-      : "PHASE 13  /  LEVEL 1 CONDITIONS",
+    levelState.status === "menu"
+      ? "PHASE 18  /  GAME STATES"
+      : levelNumber === 2
+        ? "PHASE 17  /  COLLISION & INTERACTION"
+        : "PHASE 13  /  LEVEL 1 CONDITIONS",
     214,
     36
   );
@@ -1695,6 +1748,7 @@ function drawFooter() {
 
 function update(deltaTime) {
   game.time += deltaTime;
+  if (levelState.status === "menu") return;
   updatePassengerSystem(deltaTime);
   updateTutorial();
   completeLevelIfNeeded();
@@ -1726,6 +1780,7 @@ function render() {
   drawTutorial();
   drawEnvironmentalSwitches();
   drawLevelEnd();
+  drawMainMenu();
   drawHeader();
   drawFooter();
 }
@@ -1755,7 +1810,12 @@ canvas.addEventListener("pointermove", (event) => {
   const point = canvasPoint(event);
   const station = stationAt(point);
   stationInteraction.hoverId = station ? station.id : null;
-  canvas.style.cursor = station || trainAt(point) ? "pointer" : "default";
+  const menuTarget =
+    levelState.status === "menu" &&
+    point.x >= 430 &&
+    point.x <= 850 &&
+    ((point.y >= 268 && point.y <= 326) || (point.y >= 346 && point.y <= 404));
+  canvas.style.cursor = menuTarget || station || trainAt(point) ? "pointer" : "default";
 });
 
 canvas.addEventListener("pointerleave", () => {
@@ -1765,11 +1825,21 @@ canvas.addEventListener("pointerleave", () => {
 
 canvas.addEventListener("pointerdown", (event) => {
   const point = canvasPoint(event);
+  if (levelState.status === "menu") {
+    if (point.x >= 430 && point.x <= 850 && point.y >= 268 && point.y <= 326) {
+      levelState.status = "playing";
+      startLevel(1);
+    } else if (point.x >= 430 && point.x <= 850 && point.y >= 346 && point.y <= 404) {
+      levelState.status = "playing";
+      startLevel(2);
+    }
+    return;
+  }
   if (levelState.status !== "playing") {
     if (levelState.status === "won" && levelNumber === 1) {
-      window.location.search = "?level=2";
+      startLevel(2);
     } else {
-      window.location.reload();
+      restartCurrentLevel();
     }
     return;
   }
